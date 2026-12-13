@@ -147,7 +147,7 @@ def test_inflation_and_flag(tmp_path):
     assert t.iloc[0]["inflation_p999"] == pytest.approx(3.0)
     md = write_report(d, 0.5).read_text()
     assert "3.00x" in md and "FLAG" in md
-    assert (d / "plots" / "inflation_heatmap.png").exists()
+    assert (d / "plots" / "inflation.png").exists()
 
 
 def test_comparison_and_cli(tmp_path):
@@ -165,3 +165,40 @@ def test_comparison_and_cli(tmp_path):
     assert (out / "comparison.png").exists() and (out / "comparison.md").exists()
     assert cli_main(["report", *map(str, dirs), "--out", str(out)]) == 0
     assert (dirs[0] / "report.md").exists() and (dirs[1] / "report.md").exists()
+
+
+def test_report_writes_all_figures_and_drops_stale(tmp_path):
+    # f32 in ram and flash, int8 in ram; one disturbance run; one NOFIT setup
+    parts = [make_df([100.0] * 1000), make_df([400.0] * 1000, placement="flash"),
+             make_df([250.0] * 1000, kernel="i8-portable"),
+             make_df([110.0] * 1000, rate=10_000, body=5)]
+    runs = [run_entry(1000), run_entry(1000, placement="flash"),
+            run_entry(1000, kernel="i8-portable"),
+            run_entry(1000, rate=10_000, body=5, fires=100, duration=CPU // 100)]
+    nofit = [{"board": "esp32", "hidden": 256, "kernel": "f32-portable", "activation": "relu",
+              "placement": "ram", "rate_hz": 0, "body_us": 0, "core": "same",
+              "bytes_needed": 300000, "capacity": 110512}]
+    d = tmp_path / "run"
+    write_run(d, pd.concat(parts), make_meta(runs, nofit=nofit))
+    (d / "plots").mkdir()
+    (d / "plots" / "speedup.png").write_bytes(b"old")
+    md = write_report(d, 0.5).read_text()
+    for f in ["latency_vs_h.png", "safe_rate.png", "inflation.png", "int8_vs_float.png"]:
+        assert (d / "plots" / f).stat().st_size > 1000, f
+        assert f"(plots/{f})" in md, f
+    assert not (d / "plots" / "speedup.png").exists()
+
+
+def test_int8_vs_best_float_uses_fastest_float_placement():
+    from mlpbench.plots import int8_vs_best_float
+    iso = pd.DataFrame([
+        {"hidden": 128, "activation": "relu", "kernel": "f32-portable", "placement": "ram",
+         "p50_us": 400.0},
+        {"hidden": 128, "activation": "relu", "kernel": "f32-portable", "placement": "flash",
+         "p50_us": 10000.0},
+        {"hidden": 128, "activation": "relu", "kernel": "i8-portable", "placement": "flash",
+         "p50_us": 1000.0},
+    ])
+    r = int8_vs_best_float(iso)
+    assert len(r) == 1 and r.iloc[0]["f32_placement"] == "ram"
+    assert r.iloc[0]["ratio"] == pytest.approx(0.4)  # int8 in flash is 2.5x slower than f32 ram

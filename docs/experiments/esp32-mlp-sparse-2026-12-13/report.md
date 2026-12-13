@@ -124,7 +124,11 @@ Extra detail (min and the remaining cycle counts):
 | 256 | tanh | i8-portable | flash | 14,356.0 | 3,445,449 | 3,458,320 | 3,459,742 |
 | 256 | tanh | i8-portable | ram | 4,169.1 | 1,000,585 | 1,001,785 | 1,001,865 |
 
-![latency vs H](plots/latency_vs_h.png)
+![Time per pass vs network width, by kernel and placement](plots/latency_vs_h.png)
+
+Max safe loop rate = 0.5 / isolation p99.9 (a pass uses at most 50% of the loop period). Under a same-core interrupt divide by its slowdown in the next section. Configs with n < 1000 use the max instead of p99.9.
+
+![Max safe loop rate per setup](plots/safe_rate.png)
 
 ## Disturbance inflation
 
@@ -265,7 +269,7 @@ p99.9 (and p50) under a periodic interrupt divided by the same config in isolati
 | 256 | tanh | i8-portable | ram | 10000 | 5 | same | 3000 | 4,570.8 | 4,575.2 | 4,174.4 | 1.10x | 1.10x | 1.000 |
 | 256 | tanh | i8-portable | ram | 50000 | 1 | same | 3000 | 5,455.3 | 5,472.6 | 4,174.4 | 1.31x | 1.31x | 1.000 |
 
-![inflation heatmap](plots/inflation_heatmap.png)
+![Slowdown from periodic interrupts](plots/inflation.png)
 
 ## int8 vs float (isolation, e2e p50)
 
@@ -294,7 +298,9 @@ Speedup = f32-portable e2e p50 / int8 e2e p50, same H, activation and placement.
 | 256 | sigmoid | i8-portable | flash | 41,218.1 | 14,401.3 | 2.86x | 14,368.5 | 0.0036 | 0.0037 |
 | 256 | tanh | i8-portable | flash | 41,645.9 | 14,386.8 | 2.89x | 14,353.8 | 0.0100 | 0.0228 |
 
-![speedup](plots/speedup.png)
+The plot compares each int8 setup with the fastest float32 setup that fits for the same network, which can be a different placement than the table's.
+
+![int8 vs the fastest float32 setup](plots/int8_vs_float.png)
 
 ## What does not fit
 

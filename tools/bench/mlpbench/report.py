@@ -9,12 +9,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import matplotlib
+import numpy as np
+import pandas as pd
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
+from . import plots as P
 
 KEYS = ["board", "hidden", "kernel", "activation", "placement", "rate_hz", "body_us", "core"]
 ISO_KEYS = ["board", "hidden", "kernel", "activation", "placement"]
@@ -138,86 +136,6 @@ def _flash_note(r) -> str:
 
 # ------------------------------------------------------------------ plots
 
-def _combo_colors(labels: list[str]) -> dict[str, tuple]:
-    cmap = plt.get_cmap("tab10")
-    return {l: cmap(i % 10) for i, l in enumerate(labels)}
-
-
-def _plot_latency(s: pd.DataFrame, path: Path, title: str = "") -> None:
-    iso = isolation_rows(s)
-    acts = sorted(iso["activation"].unique())
-    fig, axes = plt.subplots(1, max(1, len(acts)), figsize=(4.5 * max(1, len(acts)), 4.2),
-                             squeeze=False, sharey=True)
-    iso = iso.assign(combo=iso["kernel"] + " / " + iso["placement"])
-    colors = _combo_colors(sorted(iso["combo"].unique()))
-    for ax, act in zip(axes[0], acts):
-        for combo, g in iso[iso["activation"] == act].groupby("combo"):
-            g = g.sort_values("hidden")
-            ax.plot(g["hidden"], g["p50_us"], "o-", color=colors[combo], label=combo)
-            ax.plot(g["hidden"], g["p999_us"], "s--", color=colors[combo], alpha=0.6, ms=3)
-        ax.set(xscale="log", yscale="log", xlabel="hidden width H", title=act)
-        ax.set_xticks(sorted(iso["hidden"].unique()),
-                      [str(h) for h in sorted(iso["hidden"].unique())])
-        ax.grid(True, which="both", alpha=0.3)
-    axes[0][0].set_ylabel("e2e per pass (us); solid p50, dashed p99.9")
-    if len(iso):
-        axes[0][-1].legend(fontsize=7)
-    fig.suptitle(title or "Isolation latency vs hidden width")
-    fig.tight_layout()
-    fig.savefig(path, dpi=110)
-    plt.close(fig)
-
-
-def _plot_inflation(t: pd.DataFrame, path: Path) -> None:
-    t = t.assign(row=lambda d: d["hidden"].astype(str) + " " + d["kernel"] + " "
-                 + d["activation"] + " " + d["placement"],
-                 col=lambda d: d["rate_hz"].astype(str) + "Hz/" + d["body_us"].astype(str)
-                 + "us/" + d["core"])
-    order = list(dict.fromkeys(t.sort_values(["rate_hz", "body_us", "core"])["col"]))
-    m = t.pivot_table(index="row", columns="col", values="inflation_p999",
-                      aggfunc="first")[order]
-    flagged = t.pivot_table(index="row", columns="col", values="isr_flag", aggfunc="first")[order]
-    fig, ax = plt.subplots(figsize=(1.2 * m.shape[1] + 4, 0.3 * m.shape[0] + 2))
-    vals = np.log10(m.to_numpy(float))
-    im = ax.imshow(vals, aspect="auto", cmap="viridis")
-    ax.set_xticks(range(m.shape[1]), m.columns, rotation=45, ha="right", fontsize=7)
-    ax.set_yticks(range(m.shape[0]), m.index, fontsize=6)
-    for i in range(m.shape[0]):
-        for j in range(m.shape[1]):
-            v = m.iat[i, j]
-            if np.isfinite(v):
-                fl = bool(flagged.reindex_like(m).iat[i, j])
-                ax.text(j, i, f"{v:.1f}{'*' if fl else ''}", ha="center", va="center",
-                        fontsize=6, color="white")
-    fig.colorbar(im, label="log10 (p99.9 under disturbance / isolation p99.9)")
-    ax.set_title("p99.9 inflation (* = ISR rate not achieved)")
-    fig.tight_layout()
-    fig.savefig(path, dpi=110)
-    plt.close(fig)
-
-
-def _plot_speedup(sp: pd.DataFrame, path: Path) -> None:
-    sp = sp.assign(x=lambda d: "H=" + d["hidden"].astype(str) + " " + d["activation"],
-                   h=lambda d: d["kernel"] + " / " + d["placement"])
-    xs = list(dict.fromkeys(sp["x"]))
-    hs = sorted(sp["h"].unique())
-    colors = _combo_colors(hs)
-    w = 0.8 / max(1, len(hs))
-    fig, ax = plt.subplots(figsize=(max(6, 0.7 * len(xs) + 3), 4.2))
-    for k, h in enumerate(hs):
-        g = sp[sp["h"] == h].set_index("x")["speedup"]
-        ax.bar([xs.index(x) + k * w for x in g.index], g.values, w, color=colors[h], label=h)
-    ax.axhline(1, color="k", lw=0.8)
-    ax.set_xticks([i + 0.4 - w / 2 for i in range(len(xs))], xs, rotation=45, ha="right",
-                  fontsize=7)
-    ax.set_ylabel("e2e p50 speedup vs f32-portable (x)")
-    ax.legend(fontsize=7)
-    ax.set_title("int8 speedup over float, isolation")
-    fig.tight_layout()
-    fig.savefig(path, dpi=110)
-    plt.close(fig)
-
-
 # ------------------------------------------------------------------ report
 
 def _load(run_dir: Path) -> tuple[pd.DataFrame, dict]:
@@ -257,6 +175,8 @@ def write_report(run_dir: Path, headroom: float) -> Path:
     s = summarize(df, meta, headroom)
     plots = run_dir / "plots"
     plots.mkdir(exist_ok=True)
+    for old in plots.glob("*.png"):  # figures are regenerated; drop renamed ones
+        old.unlink()
     board = (meta.get("device") or {}).get("board") or meta.get("board")
     L: list[str] = [f"# MLP forward-pass benchmark: {board}, run {meta.get('run_id')}", "",
                     _header(meta, headroom), ""]
@@ -295,8 +215,19 @@ def write_report(run_dir: Path, headroom: float) -> Path:
         L += ["Extra detail (min and the remaining cycle counts):", "",
               _md_table(["H", "act", "kernel", "placement", "min us", "min cycles",
                          "p99 cycles", "max cycles"], det), ""]
-        _plot_latency(s, plots / "latency_vs_h.png")
-        L += ["![latency vs H](plots/latency_vs_h.png)", ""]
+        board = meta.get("board", "")
+        P.plot_latency(iso, plots / "latency_vs_h.png", f"{board}: time per pass, isolation")
+        L += ["![Time per pass vs network width, by kernel and placement]"
+              "(plots/latency_vs_h.png)", ""]
+        nofit_iso = [x for x in meta.get("nofit", [])
+                     if not x.get("rate_hz") and not x.get("body_us")]
+        P.plot_safe_rate(iso, nofit_iso, plots / "safe_rate.png", headroom,
+                         f"{board}: max safe loop rate, isolation")
+        L += [f"Max safe loop rate = {headroom:g} / isolation p99.9 (a pass uses at most "
+              f"{headroom:.0%} of the loop period). Under a same-core interrupt divide by its "
+              "slowdown in the next section. Configs with n < 1000 use the max instead of "
+              "p99.9.", "",
+              "![Max safe loop rate per setup](plots/safe_rate.png)", ""]
 
     # ---- disturbance inflation
     L += ["## Disturbance inflation", ""]
@@ -317,8 +248,8 @@ def write_report(run_dir: Path, headroom: float) -> Path:
         L += [_md_table(["H", "act", "kernel", "placement", "rate Hz", "body us", "core", "n",
                          "p50 us", "p99.9 us", "iso p99.9 us", "p99.9 inflation",
                          "p50 inflation", "fires/expected"], rows), ""]
-        _plot_inflation(infl, plots / "inflation_heatmap.png")
-        L += ["![inflation heatmap](plots/inflation_heatmap.png)", ""]
+        P.plot_inflation(infl, plots / "inflation.png")
+        L += ["![Slowdown from periodic interrupts](plots/inflation.png)", ""]
 
     # ---- speedup
     L += ["## int8 vs float (isolation, e2e p50)", ""]
@@ -336,8 +267,10 @@ def write_report(run_dir: Path, headroom: float) -> Path:
                  _f(r.max_abs_err, 4), _f(r.rel_rms_err, 4)] for r in sp.itertuples()]
         L += [_md_table(["H", "act", "kernel", "placement", "f32 p50 us", "int8 p50 us",
                          "speedup", "int8 kern p50 us", "max abs err", "rel rms err"], rows), ""]
-        _plot_speedup(sp, plots / "speedup.png")
-        L += ["![speedup](plots/speedup.png)", ""]
+        P.plot_int8_vs_float(iso, plots / "int8_vs_float.png")
+        L += ["The plot compares each int8 setup with the fastest float32 setup that fits for "
+              "the same network, which can be a different placement than the table's.", "",
+              "![int8 vs the fastest float32 setup](plots/int8_vs_float.png)", ""]
 
     # ---- nofit
     L += ["## What does not fit", ""]
@@ -384,28 +317,7 @@ def write_comparison(run_dirs: list[Path], out: Path, headroom: float | None = N
         frames.append(iso)
     iso = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     iso["series"] = iso["board"] + " / " + iso["placement"]
-    kernels = sorted(iso["kernel"].unique())
-    acts = sorted(iso["activation"].unique())
-    colors = _combo_colors(sorted(iso["series"].unique()))
-    fig, axes = plt.subplots(len(kernels), len(acts), squeeze=False, sharey=True,
-                             figsize=(4.2 * len(acts), 3.4 * len(kernels)))
-    for i, k in enumerate(kernels):
-        for j, a in enumerate(acts):
-            ax = axes[i][j]
-            for ser, g in iso[(iso["kernel"] == k) & (iso["activation"] == a)].groupby("series"):
-                g = g.sort_values("hidden")
-                ax.plot(g["hidden"], g["p50_us"], "o-", color=colors[ser], label=ser)
-                ax.plot(g["hidden"], g["p999_us"], "s--", color=colors[ser], alpha=0.6, ms=3)
-            ax.set(xscale="log", yscale="log", title=f"{k} {a}")
-            ax.grid(True, which="both", alpha=0.3)
-            if j == 0:
-                ax.set_ylabel("e2e us (solid p50, dashed p99.9)")
-            if i == len(kernels) - 1:
-                ax.set_xlabel("hidden width H")
-    axes[0][-1].legend(fontsize=7)
-    fig.tight_layout()
-    fig.savefig(out / "comparison.png", dpi=110)
-    plt.close(fig)
+    P.plot_comparison(iso, out / "comparison.png")
 
     series = sorted(iso["series"].unique())
     piv = iso.pivot_table(index=["hidden", "activation", "kernel"], columns="series",

@@ -109,7 +109,8 @@ void cmd_hello(int argc, char**) {
 #endif
   char flags[96];
   char raw[96];
-  snprintf(raw, sizeof(raw), "%s,__cplusplus=%ld", MLPB_BUILD_FLAGS, static_cast<long>(__cplusplus));
+  snprintf(raw, sizeof(raw), "%s,__cplusplus=%ld,%s", MLPB_BUILD_FLAGS, static_cast<long>(__cplusplus),
+           MLPB_CODE_PLACEMENT);
   no_spaces(raw, flags, sizeof(flags));
   Serial.printf("INFO board=%s chip=%s cpu_hz=%lu overhead_cycles=%lu fixture_hash=%s "
                 "compiler=%s flags=%s",

@@ -38,8 +38,13 @@ inline nn::MlpI8<IN, H, OUT> make_i8(const void* blob) {
       L.output_zp);
 }
 
+// BatchFns are MLPB_FAST_CODE (IRAM on the ESP32, ruling R12) and `flatten`, so the whole
+// kernel is inlined into them and the timed loop runs no flash-resident code of ours; only
+// libm/libgcc calls (expf, erff, tanhf, roundf, __divsf3) leave the function.
+#define MLPB_BATCH_FN MLPB_FAST_CODE __attribute__((flatten, noinline))
+
 template <int H, const mlpb::F32Layout& L, Act A>
-void batch_f32(const void* blob, const float* inputs, uint32_t start_idx, uint16_t n,
+MLPB_BATCH_FN void batch_f32(const void* blob, const float* inputs, uint32_t start_idx, uint16_t n,
                uint32_t* e2e, uint32_t* kern) {
   const auto m = make_f32<H, L>(blob);
   float y[OUT];
@@ -56,7 +61,7 @@ void batch_f32(const void* blob, const float* inputs, uint32_t start_idx, uint16
 }
 
 template <int H, const mlpb::I8Layout& L>
-void batch_i8(const void* blob, const float* inputs, uint32_t start_idx, uint16_t n,
+MLPB_BATCH_FN void batch_i8(const void* blob, const float* inputs, uint32_t start_idx, uint16_t n,
               uint32_t* e2e, uint32_t* kern) {
   const auto m = make_i8<H, L>(blob);
   int8_t xq[IN];

@@ -35,3 +35,11 @@ uint32_t disturbance_fires();
 #else
 #error "mlp_bench: unsupported board"
 #endif
+
+// Defaults for boards that need no attribute (e.g. Teensy 4 already runs code from ITCM).
+#ifndef MLPB_FAST_CODE
+#define MLPB_FAST_CODE
+#endif
+#ifndef MLPB_CODE_PLACEMENT
+#define MLPB_CODE_PLACEMENT "fast_code=default"
+#endif

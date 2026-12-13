@@ -1,0 +1,38 @@
+[network]
+in = 32
+out = 8
+hidden = [64, 128, 256]
+activations = ["relu", "gelu", "sigmoid", "tanh"]
+seed = 1234
+
+[measure]
+warmup = 50
+batch = 1000
+samples = 10000
+n_inputs = 256
+n_check = 16
+
+[disturbance]
+rates_hz = [1000, 10000, 50000]
+body_us = [1, 5, 20]
+max_duty = 0.5
+
+[quant]
+per_channel = true
+
+[report]
+headroom = 0.5
+
+[boards.esp32]
+env = "esp32dev"
+baud = 921600
+kernels = ["f32-portable", "i8-portable"]
+placements = ["ram", "flash"]
+cores = ["same", "other"]
+
+[boards.teensy41]
+env = "teensy41"
+baud = 921600
+kernels = ["f32-portable", "i8-portable", "i8-cmsisnn"]
+placements = ["dtcm", "ocram", "flash"]
+cores = ["same"]

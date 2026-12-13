@@ -1,9 +1,28 @@
 """Markdown generation for experiment pages and the experiments index."""
 import datetime as dt
 import json
+import re
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def first_h1(text: str) -> str | None:
+    """Text of the first ATX H1 outside ``` or ~~~ fenced code blocks."""
+    fence = None
+    for ln in text.splitlines():
+        m = re.match(r" {0,3}(`{3,}|~{3,})", ln)
+        if m:
+            mark = m.group(1)
+            if fence is None:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence):
+                fence = None
+            continue
+        if fence is None and re.match(r"# +\S", ln):
+            return ln[2:].strip()
+    return None
 
 
 def _q(s: str) -> str:
@@ -99,12 +118,12 @@ def render_experiment_page(dest: Path, meta: dict | None, title: str, slug: str,
     out = fm
     report = dest / "report.md"
     text = report.read_text(errors="replace") if report.exists() else ""
-    if not text.lstrip().startswith("# "):
+    if first_h1(text) is None:
         out += [f"# {title}", ""]
     snippet = _repo_path(docs_dir, f"experiments/{slug}/report.md")
     out += [f'--8<-- "{snippet}"', ""]
 
-    out += ["## Provenance: board, firmware, commit", ""]
+    out += ["## Provenance: source and build metadata", ""]
     if meta:
         out += [f"- {k}: {v}" for k, v in provenance_items(meta, source)]
     else:
@@ -112,9 +131,10 @@ def render_experiment_page(dest: Path, meta: dict | None, title: str, slug: str,
         if source:
             out += ["", f"- original path: `{source}`"]
     out += ["", "## Raw data files", ""]
-    raw = sorted(p.name for p in dest.iterdir()
-                 if p.is_file() and p.suffix != ".md")
-    out += [f"- [{n}]({n})" for n in raw] or ["No raw data files."]
+    raw = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*")
+                 if p.is_file() and p.suffix != ".md"
+                 and p.relative_to(dest).parts[0] != "plots")
+    out += [f"- [{n}]({quote(n)})" for n in raw] or ["No raw data files."]
     if (dest / "notes.md").exists():
         out += ["", "## Notes", "",
                 f'--8<-- "{_repo_path(docs_dir, f"experiments/{slug}/notes.md")}"']
@@ -138,6 +158,10 @@ def _front_matter(path: Path) -> dict:
     return fm
 
 
+def _esc(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("]", "\\]").replace("[", "\\[")
+
+
 def render_experiments_index(docs_dir: Path) -> str:
     rows = []
     for page in (docs_dir / "experiments").glob("*/index.md"):
@@ -152,7 +176,7 @@ def render_experiments_index(docs_dir: Path) -> str:
     else:
         out += ["| Date | Title | Board | Profile | Run id |", "|---|---|---|---|---|"]
         for _, slug, fm in rows:
-            cells = [str(fm.get("date", "")), f"[{fm.get('title', slug)}]({slug}/index.md)",
+            cells = [str(fm.get("date", "")), f"[{_esc(str(fm.get('title', slug)))}]({slug}/index.md)",
                      fm.get("board", ""), fm.get("profile", ""), fm.get("run_id", "")]
             out.append("| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |")
     return "\n".join(out) + "\n"

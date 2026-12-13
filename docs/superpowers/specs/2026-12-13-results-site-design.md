@@ -91,9 +91,9 @@ The generator is generic: any folder with `report.md` and optional `meta.json` w
 - `docs/index.md`: purpose, `keep` usage, `serve` usage. Under 200 words.
 - `docs/experiments/esp32-mlp-sparse-2026-12-13/` from `results/esp32/20261213T051203Z` (raw ≈ 15 MB gzipped).
 - `docs/guides/mlp-on-microcontrollers.md`: ESP32 findings, each linked to the kept experiment, numbers taken from its report:
-  - weights above the 32 KB flash cache run up to 24× slower from flash than from RAM;
+  - weights above the 32 KiB flash cache run up to 24× slower from flash than from RAM;
   - int8 (portable) is 1.3–2.9× slower than float32 when both fit in RAM (2.7–2.9× with ReLU only); it is the only way to fit 2×256 in RAM;
-  - activation choice changes float32 cost up to 2.25×, int8 not at all;
+  - activation choice changes float32 cost up to 2.25×, int8 in RAM about 0.1% (4.7% from flash at 2×128);
   - each same-core interrupt costs 3.7–3.8 µs beyond its handler (RAM / under-cache configs); other-core interrupts cost ≤2%;
   - safe loop rates at 50% headroom per network and configuration.
 

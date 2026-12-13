@@ -131,3 +131,80 @@ def test_keep_removes_stale_temp_dirs(make_results, docs):
     stale.mkdir(parents=True)
     keep(make_results(), "run-a", docs)
     assert not stale.exists()
+
+
+FENCED = "preamble\n\n```bash\n# run the controller\n```\n\n~~~\n# also code\n~~~\n\n# PID step response\n\ntext\n"
+
+
+def _generic(tmp_path, report=FENCED):
+    d = tmp_path / "gen"
+    (d / "data").mkdir(parents=True)
+    (d / "report.md").write_text(report)
+    (d / "README.md").write_text("# readme\n")
+    (d / "data" / "x.csv").write_text("a,b\n1,2\n")
+    return d
+
+
+def test_title_and_single_h1_ignore_fenced_comments(tmp_path, docs):
+    keep(_generic(tmp_path), "gen", docs)
+    page = (docs / "experiments" / "gen" / "index.md").read_text()
+    assert 'title: "PID step response"' in page
+    assert not [ln for ln in page.splitlines() if ln.startswith("# ")]
+    assert "# PID step response" in FENCED
+
+
+def test_page_h1_emitted_when_report_has_only_fenced_h1(tmp_path, docs):
+    keep(_generic(tmp_path, "```\n# c\n```\n"), "gen", docs, title="T")
+    page = (docs / "experiments" / "gen" / "index.md").read_text()
+    assert page.count("\n# T\n") == 1
+
+
+def test_keep_refuses_source_index_md(tmp_path, docs):
+    d = _generic(tmp_path)
+    (d / "index.md").write_text("x")
+    with pytest.raises(KeepError, match="index.md"):
+        keep(d, "gen", docs)
+
+
+def test_raw_files_recurse_and_skip_plots_and_md(tmp_path, docs):
+    d = _generic(tmp_path)
+    (d / "plots").mkdir()
+    (d / "plots" / "p.png").write_bytes(b"x")
+    keep(d, "gen", docs)
+    page = (docs / "experiments" / "gen" / "index.md").read_text()
+    assert "- [data/x.csv](data/x.csv)" in page
+    assert "p.png" not in page and "README" not in page
+    assert "## Provenance: source and build metadata" in page
+
+
+def test_index_table_escapes_brackets_and_pipes(tmp_path, docs):
+    keep(_generic(tmp_path), "gen", docs, title="A [b] | c")
+    idx = (docs / "experiments" / "index.md").read_text()
+    assert "[A \\[b\\] \\| c](gen/index.md)" in idx
+
+
+def test_strict_build_of_generic_fixture(tmp_path):
+    pytest.importorskip("properdocs")
+    import re
+    import shutil
+    import yaml
+    d = tmp_path / "docs"
+    (d / "experiments").mkdir(parents=True)
+    (d / "index.md").write_text("# Home\n")
+    src = _generic(tmp_path)
+    (src / "data" / "x.csv").write_bytes(b"a,b\n" * 400_000)  # gzipped to x.csv.gz
+    keep(src, "gen", d)
+    assert (d / "experiments" / "gen" / "data" / "x.csv.gz").is_file()
+    cfg = yaml.safe_load((Path(__file__).resolve().parents[3] / "properdocs.yml").read_text())
+    root = Path(__file__).resolve().parents[3]
+    cfg["docs_dir"] = str(d)
+    cfg["site_dir"] = str(tmp_path / "site")
+    cfg["markdown_extensions"] = [
+        {"pymdownx.snippets": {"base_path": [str(d.parent), str(root)], "check_paths": True}}]
+    (tmp_path / "properdocs.yml").write_text(yaml.safe_dump(cfg))
+    r = subprocess.run(["properdocs", "build", "--strict", "-f", str(tmp_path / "properdocs.yml")],
+                       capture_output=True, text=True, cwd=tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    html = (tmp_path / "site" / "experiments" / "gen" / "index.html").read_text()
+    assert len(re.findall(r"<h1[ >]", html)) == 1
+    assert not (tmp_path / "site" / "experiments" / "gen" / "README").exists()

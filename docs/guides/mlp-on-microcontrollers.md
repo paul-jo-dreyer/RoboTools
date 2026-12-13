@@ -60,7 +60,7 @@ RAM placement, p50 ([isolation table](../experiments/esp32-mlp-sparse-2026-12-13
 
 Float32 GELU, sigmoid and tanh call libm (`erff`, `expf`, `tanhf`) per hidden unit. Int8 applies GELU, sigmoid and tanh through a 256-entry lookup table and ReLU through the requantize clamp (`tools/bench/mlpbench/quantize.py`). From flash, int8 2×128 GELU and tanh take 1,330.8 µs against 1,271.4–1,272.5 µs for ReLU and sigmoid, 4.7% more.
 
-## Each same-core interrupt costs 3.7–3.8 µs beyond its handler body with weights in RAM or under 32 KiB, 2.2 µs with flash weights above it; other-core interrupts cost at most 2.1%
+## Each same-core interrupt costs 2.2–3.8 µs beyond its handler; other-core interrupts cost at most 2.1%
 
 Slowdown is the disturbed p50 (or p99.9) over the isolation p50 (or p99.9) of the same configuration. Medians across configurations, range in brackets ([disturbance table](../experiments/esp32-mlp-sparse-2026-12-13/index.md#disturbance-inflation)):
 

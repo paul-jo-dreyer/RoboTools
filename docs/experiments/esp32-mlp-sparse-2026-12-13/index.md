@@ -14,7 +14,7 @@ tags:
 
 --8<-- "docs/experiments/esp32-mlp-sparse-2026-12-13/report.md"
 
-## Provenance: board, firmware, commit
+## Provenance: source and build metadata
 
 - board: esp32
 - chip: ESP32-D0WD-V3-v3.1

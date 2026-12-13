@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-from .page import ROOT, render_experiment_page, render_experiments_index
+from .page import ROOT, first_h1, render_experiment_page, render_experiments_index
 
 SLUG_RE = re.compile(r"[a-z0-9-]+")
 
@@ -34,6 +34,8 @@ def keep(results_dir: Path, slug: str, docs_dir: Path, title: str | None = None,
         raise KeepError(f"{results_dir} has no report.md")
     exp = docs_dir / "experiments"
     dest = exp / slug
+    if (results_dir / "index.md").exists():
+        raise KeepError(f"{results_dir} has its own index.md; rename it (the page is generated as index.md)")
     if dest.exists() and not force:
         raise KeepError(f"{dest} exists; pass --force to replace it (notes.md is kept)")
 
@@ -45,9 +47,7 @@ def keep(results_dir: Path, slug: str, docs_dir: Path, title: str | None = None,
         except ValueError:
             raise KeepError(f"{mp} is not valid JSON")
     if title is None:
-        h1 = next((ln[2:].strip() for ln in (results_dir / "report.md").read_text().splitlines()
-                   if ln.startswith("# ")), None)
-        title = h1 or slug
+        title = first_h1((results_dir / "report.md").read_text()) or slug
 
     exp.mkdir(parents=True, exist_ok=True)
     tmp = exp / f".tmp-{slug}-{os.getpid()}"

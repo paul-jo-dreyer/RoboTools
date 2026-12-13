@@ -5,7 +5,7 @@ Results and guides for the RoboTools repository. Search is in the header.
 ## Site sections: experiments and guides
 
 - **Experiments**: one page per kept run, with its report, plots and notes.
-- **Guides**: how-to pages for the tools in this repository.
+- **Guides**: topic pages whose claims link to kept experiments.
 
 ## Keeping a run
 

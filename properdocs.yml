@@ -20,8 +20,8 @@ plugins:
   - search
 exclude_docs: |
   superpowers/
-  experiments/*/report.md
-  experiments/*/notes.md
+  experiments/*/**/*.md
+  !experiments/*/index.md
 markdown_extensions:
   - pymdownx.snippets:
       base_path: ["."]

@@ -20,7 +20,7 @@ def _copy_file(src: Path, dst: Path) -> None:
 
 
 def _gzip_file(src: Path, dst: Path) -> None:
-    with open(src, "rb") as f, gzip.open(dst, "wb", compresslevel=6) as g:
+    with open(src, "rb") as f, gzip.GzipFile(dst, "wb", compresslevel=6, mtime=0) as g:
         shutil.copyfileobj(f, g, 1 << 20)
 
 
@@ -52,7 +52,8 @@ def keep(results_dir: Path, slug: str, docs_dir: Path, title: str | None = None,
     exp.mkdir(parents=True, exist_ok=True)
     tmp = exp / f".tmp-{slug}-{os.getpid()}"
     old = exp / f".old-{slug}-{os.getpid()}"
-    shutil.rmtree(tmp, ignore_errors=True)
+    for stale in (*exp.glob(f".tmp-{slug}-*"), *exp.glob(f".old-{slug}-*")):
+        shutil.rmtree(stale, ignore_errors=True)
     try:
         tmp.mkdir()
         for src in sorted(results_dir.rglob("*")):

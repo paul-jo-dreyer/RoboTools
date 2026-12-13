@@ -37,7 +37,9 @@ def test_force_replaces_but_keeps_notes(make_results, docs):
     dest = docs / "experiments" / "run-a"
     (dest / "notes.md").write_text("my notes")
     (dest / "old.txt").write_text("stale")
+    gz = (dest / "samples.csv.gz").read_bytes()
     keep(src, "run-a", docs, force=True)
+    assert (dest / "samples.csv.gz").read_bytes() == gz
     assert (dest / "notes.md").read_text() == "my notes"
     assert not (dest / "old.txt").exists()
     assert "## Notes" in (dest / "index.md").read_text()
@@ -122,3 +124,10 @@ def test_keep_cli_from_other_cwd(make_results, docs, tmp_path):
     assert r.returncode == 0, r.stderr
     assert (docs / "experiments" / "run-a" / "index.md").is_file()
     assert "git add" in r.stdout
+
+
+def test_keep_removes_stale_temp_dirs(make_results, docs):
+    stale = docs / "experiments" / ".tmp-run-a-1"
+    stale.mkdir(parents=True)
+    keep(make_results(), "run-a", docs)
+    assert not stale.exists()

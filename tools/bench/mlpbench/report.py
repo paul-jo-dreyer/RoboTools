@@ -361,6 +361,8 @@ def write_report(run_dir: Path, headroom: float) -> Path:
         L += ["**Failed** (protocol errors after retries; no data):", "",
               _md_table(hd, [desc(r) for r in failed]), ""]
 
+    from .model_export import export_model  # late: model_export imports this module
+    export_model(df, meta, run_dir / "latency_model.json")
     out = run_dir / "report.md"
     out.write_text("\n".join(L) + "\n")
     return out

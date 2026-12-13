@@ -1,0 +1,28 @@
+# ProperDocs findings (verified against properdocs 1.6.7 CLI help and source):
+# - Config file: properdocs.yml (also properdocs.yaml; mkdocs.yml is only
+#   read with a rename warning, so it is not used).
+# - Themes: ProperDocs ships none. `properdocs-theme-mkdocs` provides the
+#   `mkdocs` theme. mkdocs-material is not used: it depends on the `mkdocs`
+#   package, which would install MkDocs next to ProperDocs.
+# - Search: built-in `search` plugin (properdocs.contrib.search); the theme
+#   renders its search box and results.
+# - Exclusion: `exclude_docs` (gitignore-style patterns), relative to docs_dir.
+# - Strict mode: `properdocs build --strict` / `-s`.
+# - Dev server: `properdocs serve --dev-addr HOST:PORT`.
+# - Snippets: pymdownx.snippets (pymdown-extensions) works as a markdown
+#   extension; base_path and check_paths are set below.
+site_name: RoboTools
+docs_dir: docs
+site_dir: site
+theme:
+  name: mkdocs
+plugins:
+  - search
+exclude_docs: |
+  superpowers/
+markdown_extensions:
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+# nav is generated from the docs/ tree: docs/experiments/ and docs/guides/ appear
+# as sections once they hold pages (Home first, then alphabetical).

@@ -7,6 +7,11 @@ dependencies = ["numpy", "pandas", "matplotlib", "pyserial"]
 
 [dependency-groups]
 dev = ["pytest"]
+docs = [
+    "properdocs==1.6.7",
+    "properdocs-theme-mkdocs==1.6.7",
+    "pymdown-extensions>=13.1.2",
+]
 
 [project.scripts]
 mlpbench = "mlpbench.cli:main"

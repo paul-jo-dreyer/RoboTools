@@ -1,4 +1,4 @@
-"""mlpbench command line: `gen`, `sweep`. A later task adds `report`."""
+"""mlpbench command line: `gen`, `sweep`, `report`."""
 from __future__ import annotations
 
 import argparse
@@ -33,6 +33,21 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    from . import report as rp
+    from .config import load_config
+
+    headroom = args.headroom if args.headroom is not None \
+        else load_config(Path(args.config)).headroom
+    dirs = [Path(d) for d in args.dirs]
+    for d in dirs:
+        print(f"report: {rp.write_report(d, headroom)}")
+    if len(dirs) > 1:
+        out = Path(args.out) if args.out else REPO_ROOT / "results/comparison"
+        print(f"comparison: {rp.write_comparison(dirs, out, headroom)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="mlpbench")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -52,6 +67,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="keep only rate_hz=0 body_us=0 configs (composes with profiles)")
     s.add_argument("--resume", metavar="DIR", help="continue an interrupted sweep in DIR")
     s.set_defaults(func=_cmd_sweep)
+    r = sub.add_parser("report", help="summary tables, plots and report.md for sweep dirs")
+    r.add_argument("dirs", nargs="+", metavar="DIR", help="results/<board>/<run_id>; several "
+                   "dirs also write a board comparison")
+    r.add_argument("--config", default=str(REPO_ROOT / "tools/bench/bench.toml"))
+    r.add_argument("--headroom", type=float, help="override [report] headroom")
+    r.add_argument("--out", help="comparison output dir (default results/comparison)")
+    r.set_defaults(func=_cmd_report)
     args = p.parse_args(argv)
     return args.func(args)
 

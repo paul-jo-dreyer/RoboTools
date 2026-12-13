@@ -11,6 +11,9 @@
 // clang-format on
 #include "robotools/nn/mlp_f32.hpp"
 #include "robotools/nn/mlp_i8.hpp"
+#ifdef MLPB_HAVE_CMSISNN
+#include "robotools/nn/mlp_i8_cmsisnn.hpp"
+#endif
 
 namespace {
 
@@ -85,6 +88,51 @@ MLPB_BATCH_FN void batch_i8(const void* blob, const float* inputs, uint32_t star
   }
 }
 
+#ifdef MLPB_HAVE_CMSISNN
+// Same timing split as batch_i8; kern covers the CMSIS-NN forward pass only. Kernel-sum
+// precompute (a no-op on Cortex-M7) happens once per call, before the timed loop (R4).
+template <int H, const mlpb::I8Layout& L>
+MLPB_BATCH_FN void batch_i8_cmsisnn(const void* blob, const float* inputs, uint32_t start_idx,
+                                    uint16_t n, uint32_t* e2e, uint32_t* kern) {
+  static nn::CmsisnnCtx<IN, H, OUT> ctx;
+  const auto m = make_i8<H, L>(blob);
+  nn::cmsisnn_prepare(m, ctx.buf);
+  int8_t xq[IN];
+  int8_t yq[OUT];
+  float y[OUT];
+  for (uint16_t i = 0; i < n; ++i) {
+    const float* x = inputs + static_cast<size_t>((start_idx + i) % MLPB_N_INPUTS) * IN;
+    sink(x);
+    const uint32_t t0 = port::cycles();
+    nn::quantize_vec(m, x, xq);
+    sink(xq);
+    const uint32_t t1 = port::cycles();
+    nn::forward_i8_cmsisnn(m, xq, yq, ctx.buf);
+    sink(yq);
+    const uint32_t t2 = port::cycles();
+    nn::dequantize_vec(m, yq, y);
+    sink(y);
+    const uint32_t t3 = port::cycles();
+    e2e[i] = t3 - t0;
+    kern[i] = t2 - t1;
+  }
+}
+
+template <int H, const mlpb::I8Layout& L>
+void check_i8_cmsisnn(const void* blob, float* out) {
+  static nn::CmsisnnCtx<IN, H, OUT> ctx;
+  const auto m = make_i8<H, L>(blob);
+  nn::cmsisnn_prepare(m, ctx.buf);
+  for (int i = 0; i < MLPB_N_CHECK; ++i) {
+    int8_t xq[IN];
+    int8_t yq[OUT];
+    nn::quantize_vec(m, mlpb::mlpb_inputs[i], xq);
+    nn::forward_i8_cmsisnn(m, xq, yq, ctx.buf);
+    nn::dequantize_vec(m, yq, out + i * OUT);
+  }
+}
+#endif  // MLPB_HAVE_CMSISNN
+
 template <int H, const mlpb::F32Layout& L, Act A>
 void check_f32(const void* blob, float* out) {
   const auto m = make_f32<H, L>(blob);
@@ -121,17 +169,33 @@ constexpr uint8_t kI8 = static_cast<uint8_t>(KernelId::I8Portable);
         &batch_i8<mlpb::NS::H, mlpb::NS::i8_layout_##ACT_NAME>,                          \
         &check_i8<mlpb::NS::H, mlpb::NS::i8_layout_##ACT_NAME>                           \
   }
+#ifdef MLPB_HAVE_CMSISNN
+constexpr uint8_t kCmsis = static_cast<uint8_t>(KernelId::I8Cmsisnn);
+#define MLPB_CMSIS_ENTRY(NS, ACT, ACT_NAME)                                              \
+  NetEntry {                                                                             \
+    mlpb::NS::H, kCmsis, static_cast<uint8_t>(ACT), sizeof(mlpb::NS::i8_blob_##ACT_NAME), \
+        mlpb::NS::i8_blob_##ACT_NAME,                                                     \
+        &batch_i8_cmsisnn<mlpb::NS::H, mlpb::NS::i8_layout_##ACT_NAME>,                  \
+        &check_i8_cmsisnn<mlpb::NS::H, mlpb::NS::i8_layout_##ACT_NAME>                   \
+  }
+#define MLPB_CMSIS_ENTRIES(NS)                                                        \
+  MLPB_CMSIS_ENTRY(NS, Act::ReLU, relu), MLPB_CMSIS_ENTRY(NS, Act::GELU, gelu),      \
+      MLPB_CMSIS_ENTRY(NS, Act::Sigmoid, sigmoid), MLPB_CMSIS_ENTRY(NS, Act::Tanh, tanh)
+#define MLPB_NET_CMSIS(NS) , MLPB_CMSIS_ENTRIES(NS)
+#else
+#define MLPB_NET_CMSIS(NS)
+#endif
 #define MLPB_NET_ENTRIES(NS)                                                         \
   MLPB_F32_ENTRY(NS, Act::ReLU, relu), MLPB_F32_ENTRY(NS, Act::GELU, gelu),          \
       MLPB_F32_ENTRY(NS, Act::Sigmoid, sigmoid), MLPB_F32_ENTRY(NS, Act::Tanh, tanh), \
       MLPB_I8_ENTRY(NS, Act::ReLU, relu), MLPB_I8_ENTRY(NS, Act::GELU, gelu),         \
       MLPB_I8_ENTRY(NS, Act::Sigmoid, sigmoid), MLPB_I8_ENTRY(NS, Act::Tanh, tanh)
 
-// i8-cmsisnn entries are Teensy-only (Task 10).
+// i8-cmsisnn entries exist only where MLPB_HAVE_CMSISNN is defined (Teensy 4.1).
 const NetEntry kNets[] = {
-    MLPB_NET_ENTRIES(h64),
-    MLPB_NET_ENTRIES(h128),
-    MLPB_NET_ENTRIES(h256),
+    MLPB_NET_ENTRIES(h64) MLPB_NET_CMSIS(h64),
+    MLPB_NET_ENTRIES(h128) MLPB_NET_CMSIS(h128),
+    MLPB_NET_ENTRIES(h256) MLPB_NET_CMSIS(h256),
 };
 
 }  // namespace

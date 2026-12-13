@@ -1,0 +1,9 @@
+{
+  "name": "cmsisnn",
+  "version": "8.0.0",
+  "description": "ARM CMSIS-NN v8.0.0: only the per-channel s8 fully-connected sources",
+  "build": {
+    "flags": ["-w", "-DARM_MATH_DSP"],
+    "includeDir": "include"
+  }
+}

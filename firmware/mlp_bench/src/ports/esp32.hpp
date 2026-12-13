@@ -18,8 +18,4 @@ inline uint32_t cycles() {
   return c;
 }
 
-// Stack size and core for the bench task created in main.cpp.
-constexpr uint32_t kBenchStackBytes = 16384;
-constexpr int kBenchCore = 1;
-
 }  // namespace port

@@ -10,7 +10,12 @@ namespace port {
 enum class Region : uint8_t { Flash, Ram, Dtcm, Ocram };
 enum class Core : uint8_t { Same, Other };
 
-void init();  // clocks, radios off, pin to bench core, watchdog
+void serial_begin(uint32_t baud);  // configures and opens the host serial port
+// Runs bench_main in the bench context and never returns. ESP32: a FreeRTOS task pinned
+// to core 1 (the Arduino loop task is deleted); Teensy: called directly.
+void start(void (*bench_main)());
+void idle();  // between commands: let the RTOS/USB stack run
+void init();  // clocks, radios off, watchdog, RAM region buffer; call from bench_main
 inline uint32_t cycles();  // defined in the board header
 uint32_t cpu_hz();
 const char* board_name();  // "esp32" | "teensy41"

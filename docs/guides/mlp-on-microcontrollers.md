@@ -12,16 +12,16 @@ tags:
 
 Scope: ESP32-D0WD-V3 at 240 MHz, GCC 14.2 `-O2`, timed code in IRAM, libm in flash. Networks are 32 → H → H → 8 MLPs, written 2×H. Times are end-to-end per forward pass (int8 includes input quantize and output dequantize), taken from the [sparse sweep of 2026-12-13](../experiments/esp32-mlp-sparse-2026-12-13/index.md) unless a line says otherwise.
 
-## Weights above the 32 KB flash cache run up to 23.9× slower from flash than from RAM
+## Weights above the 32 KiB flash cache run up to 23.9× slower from flash than from RAM
 
-Weight-matrix bytes follow from the layer shapes (4 B per float32 weight, 1 B per int8 weight, biases excluded). Ranges span the four activations ([isolation table](../experiments/esp32-mlp-sparse-2026-12-13/index.md#isolation-time-per-pass)):
+The ESP32 has a 32 KiB flash cache per core. That size comes from Espressif's documentation, not from this sweep; the measurements are consistent with it. Weight-matrix sizes follow from the layer shapes (4 B per float32 weight, 1 B per int8 weight, biases excluded; 1 KiB = 1,024 B). Ranges span the four activations ([isolation table](../experiments/esp32-mlp-sparse-2026-12-13/index.md#isolation-time-per-pass)):
 
 | Network | Weight matrices | Flash p50 | RAM p50 | Flash / RAM |
 |---|---:|---:|---:|---:|
-| int8 2×128 | 21.5 KB | 1.27–1.33 ms | 1.27 ms | 1.00–1.05× |
-| float32 2×64 | 26.6 KB | 150–374 µs | 150–339 µs | 1.00–1.15× |
-| int8 2×256 | 75.8 KB | 14.3–14.4 ms | 4.17 ms | 3.43–3.45× |
-| float32 2×128 | 86.0 KB | 11.2–12.0 ms | 0.47–0.85 ms | 14.2–23.9× |
+| int8 2×128 | 21.0 KiB | 1.27–1.33 ms | 1.27 ms | 1.00–1.05× |
+| float32 2×64 | 26.0 KiB | 150–374 µs | 150–339 µs | 1.00–1.15× |
+| int8 2×256 | 74.0 KiB | 14.3–14.4 ms | 4.17 ms | 3.43–3.45× |
+| float32 2×128 | 84.0 KiB | 11.2–12.0 ms | 0.47–0.85 ms | 14.2–23.9× |
 
 The 23.9× is float32 2×128 with ReLU: 11.24 ms from flash, 0.471 ms from RAM. Flash times differ by 7% across activations while RAM times differ by 1.8×, so the ratio is largest for the cheapest activation.
 
@@ -46,7 +46,7 @@ Float32 2×256 needs 305,184 B; the RAM placement has 110,512 B ([what does not 
 
 Int8 output error against the float reference is 0.0035–0.0108 max absolute and 0.4–2.3% relative RMS.
 
-## Activation choice changes float32 cost by up to 2.25×; int8 cost changes by at most 0.11%
+## Activation choice changes float32 cost by up to 2.25×; int8 cost in RAM changes by about 0.1%
 
 RAM placement, p50 ([isolation table](../experiments/esp32-mlp-sparse-2026-12-13/index.md#isolation-time-per-pass)):
 
@@ -58,19 +58,22 @@ RAM placement, p50 ([isolation table](../experiments/esp32-mlp-sparse-2026-12-13
 | int8 2×128 | 1,272.4 µs | 1,271.4 µs | 1,271.4 µs | 1,271.4 µs | 1.00× |
 | int8 2×256 | 4,172.0 µs | 4,169.8 µs | 4,169.9 µs | 4,169.9 µs | 1.00× |
 
-Float32 GELU, sigmoid and tanh call libm (`erff`, `expf`, `tanhf`) per hidden unit. Int8 applies GELU, sigmoid and tanh through a 256-entry lookup table and ReLU through the requantize clamp (`tools/bench/mlpbench/quantize.py`).
+Float32 GELU, sigmoid and tanh call libm (`erff`, `expf`, `tanhf`) per hidden unit. Int8 applies GELU, sigmoid and tanh through a 256-entry lookup table and ReLU through the requantize clamp (`tools/bench/mlpbench/quantize.py`). From flash, int8 2×128 GELU and tanh take 1,330.8 µs against 1,271.4–1,272.5 µs for ReLU and sigmoid, 4.7% more.
 
-## Each same-core interrupt costs 3.7–3.8 µs beyond its handler body; other-core interrupts cost at most 2.1%
+## Each same-core interrupt costs 3.7–3.8 µs beyond its handler body with weights in RAM or under 32 KiB, 2.2 µs with flash weights above it; other-core interrupts cost at most 2.1%
 
 Slowdown is the disturbed p50 (or p99.9) over the isolation p50 (or p99.9) of the same configuration. Medians across configurations, range in brackets ([disturbance table](../experiments/esp32-mlp-sparse-2026-12-13/index.md#disturbance-inflation)):
 
-| Interrupt | Weights in RAM or under 32 KB: p50 slowdown | p99.9 slowdown | Overhead per interrupt beyond body | Flash weights above 32 KB: p50 slowdown |
-|---|---:|---:|---:|---:|
-| other core, 10 kHz × 5 µs | 1.005× (1.002–1.021) | 1.005× | — | 1.001× (1.000–1.004) |
-| same core, 10 kHz × 5 µs | 1.097× (1.094–1.116) | 1.099× | 3.8 µs (3.6–3.9) | 1.078× (1.057–1.084) |
-| same core, 50 kHz × 1 µs | 1.312× (1.299–1.325) | 1.311× | 3.7 µs (3.6–3.9) | 1.193× (1.178–1.214) |
+| Interrupt | Weights | p50 slowdown | p99.9 slowdown | Overhead per interrupt beyond body |
+|---|---|---:|---:|---:|
+| other core, 10 kHz × 5 µs | RAM or flash ≤ 32 KiB | 1.005× (1.002–1.021) | 1.005× | — |
+| other core, 10 kHz × 5 µs | flash > 32 KiB | 1.001× (1.000–1.004) | 1.001× | — |
+| same core, 10 kHz × 5 µs | RAM or flash ≤ 32 KiB | 1.097× (1.094–1.116) | 1.099× | 3.8 µs (3.6–3.9) |
+| same core, 10 kHz × 5 µs | flash > 32 KiB | 1.078× (1.057–1.084) | 1.078× | 2.2 µs (0.4–2.8) |
+| same core, 50 kHz × 1 µs | RAM or flash ≤ 32 KiB | 1.312× (1.299–1.325) | 1.311× | 3.7 µs (3.6–3.9) |
+| same core, 50 kHz × 1 µs | flash > 32 KiB | 1.193× (1.178–1.214) | 1.194× | 2.2 µs (2.0–2.5) |
 
-The per-interrupt overhead is (disturbed timed span − passes × isolation mean) / ISR fires − body, from the `runs` entries in `meta.json`; it matches the report's note of about 4 µs. With 3.8 µs, the same-core slowdown is close to 1 / (1 − rate × (body + 3.8 µs)): 1.096× at 10 kHz × 5 µs and 1.316× at 50 kHz × 1 µs. Both disturbances have a 5% handler duty, but 50 kHz × 1 µs costs 3.2 times as much because it pays the fixed overhead five times as often.
+The per-interrupt overhead is (disturbed timed span − passes × isolation mean) / ISR fires − body, from the `runs` entries in `meta.json`; the RAM or ≤ 32 KiB figure matches the report's note of about 4 µs. For those configurations the same-core slowdown is close to 1 / (1 − rate × (body + 3.8 µs)): 1.096× at 10 kHz × 5 µs and 1.316× at 50 kHz × 1 µs. Both disturbances have a 5% handler duty, but 50 kHz × 1 µs costs 3.2 times as much because it pays the fixed overhead five times as often.
 
 The interrupt shifts the whole distribution. Across all 132 disturbed configurations, p99.9 slowdown and p50 slowdown differ by at most 0.022 (median 0.0006).
 

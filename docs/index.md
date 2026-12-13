@@ -2,7 +2,7 @@
 
 Results and guides for the RoboTools repository. Search is in the header.
 
-## Contents
+## Site sections: experiments and guides
 
 - **Experiments**: one page per kept run, with its report, plots and notes.
 - **Guides**: how-to pages for the tools in this repository.
@@ -12,10 +12,10 @@ Results and guides for the RoboTools repository. Search is in the header.
 Raw output lives in `results/`, which git ignores. To publish a run to this site:
 
 ```
-./site.sh keep <results-dir> <slug>
+./site.sh keep <results-dir> --slug <slug> [--title "..."] [--force]
 ```
 
-The slug is lowercase letters, digits and hyphens. `keep` copies the run into the docs tree and gzips CSV files over 1 MB. It does not run `git add` or `git commit`.
+The slug is lowercase letters, digits and hyphens. `keep` copies the run into the docs tree. CSVs over 1 MB are gzipped, files over 50 MB are refused, and `keep` never commits.
 
 ## Viewing the site
 

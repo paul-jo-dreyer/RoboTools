@@ -6,7 +6,8 @@
       "binaryDir": "${sourceDir}/build/dev",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "ROBOTOOLS_BUILD_TESTS": "ON"
+        "ROBOTOOLS_BUILD_TESTS": "ON",
+        "ROBOTOOLS_WITH_CMSISNN_HOST": "ON"
       }
     }
   ],

@@ -67,6 +67,10 @@ inline MlpI8<In, H, Out> mlp_i8_from_blob(const uint8_t* blob, const size_t* w_o
 }
 
 namespace detail {
+// Activation LUT lookup for a clamped pre-activation code in [-128, 127] (entry c + 128).
+// Shared by the portable and CMSIS-NN kernels so both apply the LUT identically.
+inline int8_t lut_i8(const int8_t* lut, int32_t pre) { return lut[pre + 128]; }
+
 // Accumulates in int32 like CMSIS-NN; the generator guarantees no overflow
 // (the Python reference checks the int64 accumulator fits int32).
 template <int N, int M>
@@ -80,7 +84,7 @@ inline void dense_i8(const QLayerI8& L, const int8_t* x, int8_t* y) {
     int32_t pre = requantize(acc, L.mult[o], L.shift[o]) + L.out_zp;
     pre = pre < L.act_min ? L.act_min : pre;
     pre = pre > L.act_max ? L.act_max : pre;
-    y[o] = L.lut ? L.lut[pre + 128] : static_cast<int8_t>(pre);
+    y[o] = L.lut ? lut_i8(L.lut, pre) : static_cast<int8_t>(pre);
   }
 }
 }  // namespace detail

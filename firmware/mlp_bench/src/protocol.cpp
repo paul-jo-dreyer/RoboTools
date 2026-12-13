@@ -1,6 +1,7 @@
 #include "protocol.hpp"
 
 #include <Arduino.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@
 
 #include "port.hpp"
 #include "registry.hpp"
+#include "runner.hpp"
 #include "robotools/nn/activation.hpp"
 
 #ifndef MLPB_BUILD_FLAGS
@@ -39,6 +41,17 @@ const Name kKernels[] = {
     {"i8-portable", static_cast<uint8_t>(KernelId::I8Portable)},
     {"i8-cmsisnn", static_cast<uint8_t>(KernelId::I8Cmsisnn)},
 };
+// Placement names (all boards); region_supported() decides which exist on this one.
+const Name kPlacements[] = {
+    {"flash", static_cast<uint8_t>(port::Region::Flash)},
+    {"ram", static_cast<uint8_t>(port::Region::Ram)},
+    {"dtcm", static_cast<uint8_t>(port::Region::Dtcm)},
+    {"ocram", static_cast<uint8_t>(port::Region::Ocram)},
+};
+const Name kCores[] = {
+    {"same", static_cast<uint8_t>(port::Core::Same)},
+    {"other", static_cast<uint8_t>(port::Core::Other)},
+};
 const Name kActs[] = {
     {"relu", static_cast<uint8_t>(Act::ReLU)},
     {"gelu", static_cast<uint8_t>(Act::GELU)},
@@ -57,11 +70,13 @@ bool lookup(const Name (&table)[N], const char* s, uint8_t* id) {
   return false;
 }
 
+// Decimal digits only (no sign, no spaces); rejects values above UINT32_MAX.
 bool parse_u32(const char* s, uint32_t* out) {
-  if (!s || !*s) return false;
+  if (!s || *s < '0' || *s > '9') return false;
   char* end = nullptr;
-  unsigned long v = strtoul(s, &end, 10);
-  if (*end != '\0' || s[0] == '-') return false;
+  errno = 0;
+  const unsigned long long v = strtoull(s, &end, 10);
+  if (*end != '\0' || errno == ERANGE || v > 0xFFFFFFFFull) return false;
   *out = static_cast<uint32_t>(v);
   return true;
 }
@@ -97,10 +112,19 @@ void cmd_hello(int argc, char**) {
   snprintf(raw, sizeof(raw), "%s,__cplusplus=%ld", MLPB_BUILD_FLAGS, static_cast<long>(__cplusplus));
   no_spaces(raw, flags, sizeof(flags));
   Serial.printf("INFO board=%s chip=%s cpu_hz=%lu overhead_cycles=%lu fixture_hash=%s "
-                "compiler=%s flags=%s\n",
+                "compiler=%s flags=%s",
                 port::board_name(), port::chip_info(),
                 static_cast<unsigned long>(port::cpu_hz()),
                 static_cast<unsigned long>(g_overhead), fixture().hash, compiler, flags);
+  // R10: capacity of each RAM placement region on this board, e.g. ram_cap=<bytes>.
+  for (const Name& p : kPlacements) {
+    const auto r = static_cast<port::Region>(p.id);
+    if (r == port::Region::Flash || !port::region_supported(r)) continue;
+    size_t cap = 0;
+    port::region_buffer(r, &cap);
+    Serial.printf(" %s_cap=%lu", p.name, static_cast<unsigned long>(cap));
+  }
+  Serial.print('\n');
   reply_ok();
 }
 
@@ -143,7 +167,44 @@ void cmd_check(int argc, char** argv) {
   reply_ok();
 }
 
-void cmd_run(int, char**) { reply_err("not implemented"); }
+void cmd_run(int argc, char** argv) {
+  if (argc != 11) {
+    return reply_err(
+        "usage: RUN <hidden> <kernel> <activation> <placement> <rate_hz> <body_us> <core> "
+        "<samples> <batch> <warmup>");
+  }
+  runner::RunRequest rq{};
+  uint32_t hidden, rate, body, samples, batch, warmup;
+  uint8_t placement, core;
+  if (!parse_u32(argv[1], &hidden) || hidden > 0xFFFF) return reply_err("bad hidden");
+  if (!lookup(kKernels, argv[2], &rq.kernel)) return reply_err("unknown kernel");
+  if (!lookup(kActs, argv[3], &rq.act)) return reply_err("unknown activation");
+  if (!lookup(kPlacements, argv[4], &placement)) return reply_err("unknown placement");
+  if (!parse_u32(argv[5], &rate)) return reply_err("bad rate_hz");
+  if (!parse_u32(argv[6], &body)) return reply_err("bad body_us");
+  if (!lookup(kCores, argv[7], &core)) return reply_err("unknown core");
+  if (!parse_u32(argv[8], &samples) || samples == 0) return reply_err("bad samples");
+  if (!parse_u32(argv[9], &batch) || batch == 0 || batch > runner::kMaxBatch) {
+    return reply_err("bad batch (1..1000)");
+  }
+  if (!parse_u32(argv[10], &warmup)) return reply_err("bad warmup");
+  if ((rate == 0) != (body == 0)) return reply_err("rate_hz and body_us must both be 0 or both > 0");
+  if (rate == 0 && static_cast<port::Core>(core) != port::Core::Same) {
+    return reply_err("no disturbance requires core=same");
+  }
+  // Duty above 0.5 is outside the benchmark design and near 1 would starve the bench core.
+  if (static_cast<uint64_t>(rate) * body > 500000u) return reply_err("disturbance duty > 0.5");
+  rq.hidden = static_cast<uint16_t>(hidden);
+  rq.placement = static_cast<port::Region>(placement);
+  rq.rate_hz = rate;
+  rq.body_us = body;
+  rq.core = static_cast<port::Core>(core);
+  rq.samples = samples;
+  rq.batch = batch;
+  rq.warmup = warmup;
+  runner::run(rq, Serial);
+  reply_ok();
+}
 
 void dispatch(char* line) {
   char* argv[kMaxTokens];

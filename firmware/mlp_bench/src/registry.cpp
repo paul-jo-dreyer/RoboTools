@@ -140,8 +140,9 @@ const NetEntry* find_net(uint16_t hidden, uint8_t kernel, uint8_t act) {
 
 const FixtureInfo& fixture() {
   static float check_out[MLPB_N_CHECK][MLPB_OUT];
+  alignas(16) static float inputs_ram[MLPB_N_INPUTS][MLPB_IN];
   static const FixtureInfo info{MLPB_IN,          MLPB_OUT,         MLPB_N_INPUTS,
                                 MLPB_N_CHECK,     MLPB_FIXTURE_HASH, &mlpb::mlpb_inputs[0][0],
-                                &check_out[0][0]};
+                                &inputs_ram[0][0], &check_out[0][0]};
   return info;
 }

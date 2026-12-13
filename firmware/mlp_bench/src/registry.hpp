@@ -32,6 +32,7 @@ struct FixtureInfo {
   uint16_t in, out, n_inputs, n_check;
   const char* hash;       // MLPB_FIXTURE_HASH
   const float* inputs;    // [n_inputs][in], in flash
+  float* inputs_ram;      // [n_inputs][in] RAM buffer; RUN copies `inputs` here
   float* check_out;       // scratch for CheckFn, [n_check][out]
 };
 const FixtureInfo& fixture();

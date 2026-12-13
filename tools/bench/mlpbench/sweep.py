@@ -49,6 +49,7 @@ PROBE_SAMPLES, PROBE_BATCH, PROBE_WARMUP = 100, 100, 10
 F32_CHECK_RTOL = 1e-5
 ISR_OVERHEAD_US = 4.0      # measured per-fire cost beyond body_us on the ESP32 (Task 9)
 MAX_CONSECUTIVE_FAILURES = 3
+MIN_LINE_TIMEOUT_S = 10.0  # floor of the per-line RUN timeout (R14)
 
 NOTES = [
     "fires counts only ISR fires inside the timed spans; duration_cycles is the sum of those "
@@ -383,7 +384,7 @@ def _probe_all(dev: Device, todo: list[RunConfig], meta: dict, session: dict, lo
             except ProtocolError as e:
                 session["retries"] += 1
                 log(f"probe {pk}: {e}" + ("; retrying" if attempt == 1 else ""))
-                dev.drain(0.5)
+                _resync_or_exit(dev, 60.0, 10.0, None)
                 if attempt == 2:
                     raise SystemExit(f"probe failed twice for {pk}: {e}")
         if res.status == "ok":
@@ -430,12 +431,13 @@ def _run_all(dev: Device, cfg: BenchConfig, info, todo: list[RunConfig], ds: Dat
         n, batch, p, est = pl
         f = slowdown(rc)
         per_batch_s = max(batch, cfg.warmup) * p["p99_cycles"] / hz * f
+        line_timeout = max(MIN_LINE_TIMEOUT_S, 3.0 * per_batch_s)
+        nudge_after = max(dev.nudge_after_s, 1.5 * per_batch_s)
         res, attempts = None, 0
         for attempts in (1, 2):
             try:
                 res = dev.run(rc, samples=n, batch=batch, warmup=cfg.warmup,
-                              line_timeout=max(10.0, 3.0 * per_batch_s),
-                              nudge_after=max(dev.nudge_after_s, 1.5 * per_batch_s))
+                              line_timeout=line_timeout, nudge_after=nudge_after)
                 if res.status == "ok" and res.e2e.size and int(res.e2e.min()) == 0:
                     raise ProtocolError("a sample is 0 cycles (unwritten slot)")
                 break
@@ -444,7 +446,9 @@ def _run_all(dev: Device, cfg: BenchConfig, info, todo: list[RunConfig], ds: Dat
                 session["retries"] += 1
                 log(f"[{i}/{len(todo)}] {desc}: {e}"
                     + ("; retrying" if attempts == 1 else "; giving up"))
-                dev.drain(0.5)
+                # The device may still be running this RUN: wait for its reply to end
+                # before sending anything that expects a fresh reply.
+                _resync_or_exit(dev, line_timeout, nudge_after, ds.dir)
             except DeviceError as e:
                 raise SystemExit(f"device rejected RUN for {desc}: {e}") from None
         if res is None:
@@ -455,10 +459,6 @@ def _run_all(dev: Device, cfg: BenchConfig, info, todo: list[RunConfig], ds: Dat
             if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                 raise SystemExit(f"{consecutive_failures} configs failed in a row; aborting. "
                                  f"Resume with --resume {ds.dir}")
-            try:
-                dev.connect()
-            except ProtocolError as e:
-                raise SystemExit(f"device lost: {e}. Resume with --resume {ds.dir}") from None
             continue
         consecutive_failures = 0
         if res.status != "ok":
@@ -482,6 +482,15 @@ def _run_all(dev: Device, cfg: BenchConfig, info, todo: list[RunConfig], ds: Dat
         med = float(np.median(res.e2e)) / hz * 1e6 if res.status == "ok" else float("nan")
         log(f"[{i}/{len(todo)}] {desc} n={n} p50={med:.1f}us "
             f"elapsed {_fmt_s(el)} ETA {_fmt_s(eta)}")
+
+
+def _resync_or_exit(dev: Device, line_timeout: float, hello_every: float,
+                    out_dir: Path | None) -> None:
+    try:
+        dev.resync(line_timeout, hello_every)
+    except ProtocolError as e:
+        hint = f" Resume with --resume {out_dir}" if out_dir else ""
+        raise SystemExit(f"device lost: {e}.{hint}") from None
 
 
 def _record_skip(meta, rc, status, nofit, reason, log, desc) -> None:

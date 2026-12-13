@@ -1,4 +1,5 @@
 import csv
+import time
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -37,7 +38,7 @@ class FakeBoard:
     """In-memory ESP32: answers HELLO/CHECK/RUN like the firmware does."""
 
     def __init__(self, fixture_hash=HASH, fail_on_run=None, corrupt_i8=False,
-                 nofit=frozenset()):
+                 nofit=frozenset(), late_run=None, late_s=0.0):
         self.hash = fixture_hash
         self.fail_on_run = fail_on_run      # raise when this (1-based) real RUN arrives
         self.corrupt_i8 = corrupt_i8
@@ -45,9 +46,19 @@ class FakeBoard:
         self.runs = []                      # real (non-probe) RUN lines
         self.probes = []
         self.queue = []
+        # late_run: this (1-based) real RUN answers only after late_s; meanwhile
+        # later commands wait their turn, as on the firmware (one command at a time).
+        self.late_run, self.late_s = late_run, late_s
+        self.busy_until, self.delayed, self.pending = None, [], []
 
     # Transport
     def write_line(self, line):
+        if self.busy_until is not None:
+            self.pending.append(line)
+            return
+        self._exec(line)
+
+    def _exec(self, line):
         tok = line.split()
         if not tok:
             return
@@ -80,6 +91,15 @@ class FakeBoard:
             self.runs.append(line)
             if self.fail_on_run is not None and len(self.runs) == self.fail_on_run:
                 raise Unplugged(line)
+        if not probe and len(self.runs) == self.late_run:
+            saved, self.queue = self.queue, []
+            self._reply(h, k, p, rate, samples, batch)
+            self.delayed, self.queue = self.queue, saved
+            self.busy_until = time.monotonic() + self.late_s
+            return
+        self._reply(h, k, p, rate, samples, batch)
+
+    def _reply(self, h, k, p, rate, samples, batch):
         if (k, p) in self.nofit:
             self.queue += ["NOFIT 305184 98304", "OK"]
             return
@@ -98,6 +118,15 @@ class FakeBoard:
         self.queue += [f"DONE fires={fires} duration_cycles={dur}", "OK"]
 
     def read_line(self, timeout):
+        if not self.queue and self.busy_until is not None:
+            if time.monotonic() < self.busy_until:
+                time.sleep(min(timeout, 0.01))
+                return None
+            self.busy_until = None
+            self.queue += self.delayed
+            pending, self.pending = self.pending, []
+            for line in pending:
+                self.write_line(line)
         return self.queue.pop(0) if self.queue else None
 
     def close(self):
@@ -248,3 +277,22 @@ def test_cli_sweep_flags(monkeypatch):
                      "--only-isolation", "--resume", "/tmp/r"]) == 0
     assert seen["sparse"] is True and seen["only_isolation"] is True
     assert seen["out_dir"] == Path("/tmp/r") and seen["quick"] is False
+
+
+def test_late_run_reply_is_not_assigned_to_another_config(tmp_path, monkeypatch):
+    """Review fix round 1: RUN #2 times out while the device is still busy. The host
+    must resync (HELLO, discard until INFO+OK) before retrying, so every config's
+    rows carry that config's own cycle counts."""
+    import mlpbench.sweep as sw
+    monkeypatch.setattr(sw, "MIN_LINE_TIMEOUT_S", 0.2)
+    board = FakeBoard(late_run=2, late_s=0.5)  # RUN line timeout here is ~0.3 s
+    out = _sweep(board, tmp_path / "run")
+    meta = json.loads((out / "meta.json").read_text())
+    assert meta["sessions"][-1]["retries"] == 1
+    assert len(meta["runs"]) == 112 and meta["failed"] == []
+    _, rows = _rows(out)
+    assert len(rows) == 112 * 1000
+    # FakeBoard's e2e = 24000 + 10*H + 500*(flash) + pass%7: check every row's config
+    for r in rows:
+        base = 24000 + int(r[1]) * 10 + (500 if r[4] == "flash" else 0)
+        assert int(r[11]) - base == int(r[9]) % 7, r

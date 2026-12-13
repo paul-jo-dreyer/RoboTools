@@ -179,3 +179,83 @@ def test_device_recovers_stalled_reply_with_nudge():
     t.replies["RUN"] = ["NOFIT 1 2", "OK"]
     r2 = dev.run("RUN x", samples=2, batch=2, line_timeout=0.05)
     assert r2.status == "nofit"
+
+
+class LateDevice:
+    """Firmware-like ordering: commands run one at a time, in order. The first RUN
+    answers only after `late_s` (still busy when the host gives up on it)."""
+
+    def __init__(self, late_s):
+        import time
+        self.time = time
+        self.late_s = late_s
+        self.cmds, self.out = [], []
+        self.busy_until = None
+        self.delayed = []
+        self.n_run = 0
+        self.written = []
+
+    def write_line(self, line):
+        self.written.append(line)
+        if line:
+            self.cmds.append(line)
+
+    def _exec(self, line):
+        tok = line.split()
+        if tok[0] == "HELLO":
+            self.out += [INFO, "OK"]
+        elif tok[0] == "RUN":
+            self.n_run += 1
+            v = int(tok[1])
+            reply = ["B 0"] + [f"S {v} {v}"] * int(tok[8]) + [
+                "DONE fires=0 duration_cycles=1", "OK"]
+            if self.n_run == 1:
+                self.busy_until = self.time.monotonic() + self.late_s
+                self.delayed = reply
+            else:
+                self.out += reply
+
+    def read_line(self, timeout):
+        if not self.out and self.busy_until is not None:
+            if self.time.monotonic() < self.busy_until:
+                self.time.sleep(min(timeout, 0.01))
+                return None
+            self.busy_until = None
+            self.out += self.delayed
+        while not self.out and self.cmds and self.busy_until is None:
+            self._exec(self.cmds.pop(0))
+        return self.out.pop(0) if self.out else None
+
+    def close(self):
+        pass
+
+
+def test_resync_after_late_run_keeps_configs_apart():
+    """A RUN that times out while the device is still busy must not leak its late
+    reply into the retry or the next config (review finding, fix round 1)."""
+    from mlpbench.protocol import ProtocolError as PE
+    t = LateDevice(late_s=0.3)
+    dev = Device(t, nudge_after_s=100.0)
+    first = "RUN 64 f32-portable relu ram 0 0 same 3 3 0"
+    with pytest.raises(PE):
+        dev.run(first, samples=3, batch=3, line_timeout=0.1, nudge_after=100.0)
+    discarded = dev.resync(line_timeout=1.0, hello_every=100.0)
+    assert discarded >= 5  # the late B/S/DONE/OK of the first attempt
+    retry = dev.run(first, samples=3, batch=3, line_timeout=1.0)
+    assert list(retry.e2e) == [64, 64, 64]
+    nxt = dev.run("RUN 128 i8-portable relu ram 0 0 same 3 3 0", samples=3, batch=3,
+                  line_timeout=1.0)
+    assert list(nxt.e2e) == [128, 128, 128]
+    assert t.out == [] and t.cmds == []
+
+
+def test_resync_times_out_when_device_is_silent():
+    from mlpbench.protocol import ProtocolError as PE
+
+    class Dead:
+        def write_line(self, line): pass
+        def read_line(self, timeout): return None
+        def close(self): pass
+    dev = Device(Dead(), nudge_after_s=100.0)
+    with pytest.raises(PE):
+        dev.resync(line_timeout=0.05, hello_every=0.01)

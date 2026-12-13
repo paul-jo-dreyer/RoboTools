@@ -107,6 +107,56 @@ class Device:
             got.append(line)
         return got
 
+    def resync(self, line_timeout: float, hello_every: float | None = None) -> int:
+        """Re-establish reply framing after a failed command; returns lines discarded.
+
+        Sends HELLO and discards everything until an INFO line followed by OK. The
+        firmware runs commands one at a time, in order, so that reply can only
+        arrive after any earlier command (e.g. a RUN the host gave up on while the
+        device was still busy) has finished and printed its whole reply. Without
+        this, a late `B 0` would be taken as the start of the retry's reply and
+        every later reply would be shifted by one config.
+
+        HELLO is re-sent after `hello_every` s of silence (a reply held in the USB
+        bridge, or a HELLO lost while the device rebooted); extra INFO/OK pairs are
+        skipped later as leading noise. Raises ProtocolError after `line_timeout`
+        s without any line.
+        """
+        hello_every = self.nudge_after_s if hello_every is None else hello_every
+        self.t.write_line("HELLO")
+        now = time.monotonic()
+        last = last_hello = now
+        discarded = 0
+        info: DeviceInfo | None = None
+        while True:
+            now = time.monotonic()
+            silent = now - last
+            if silent >= line_timeout:
+                raise ProtocolError(f"resync: no line for {line_timeout:.1f} s "
+                                    f"({discarded} lines discarded)")
+            wait = min(line_timeout - silent, max(hello_every - (now - last_hello), 0.0))
+            line = self.t.read_line(wait)
+            if line is None:
+                if time.monotonic() - last_hello >= hello_every:
+                    self.t.write_line("HELLO")
+                    last_hello = time.monotonic()
+                continue
+            last = time.monotonic()
+            if info is not None and line == "OK":
+                self.info = info
+                if discarded:
+                    self.log(f"[device] resync: discarded {discarded} stale lines")
+                return discarded
+            info = None
+            discarded += 1
+            k = line.find("INFO ")
+            if k >= 0:
+                try:
+                    info = parse_info_line(line[k:])
+                    discarded -= 1  # our own reply, not stale data
+                except ProtocolError:
+                    info = None
+
     def connect(self) -> DeviceInfo:
         """HELLO until a well-formed INFO + OK, absorbing reset/boot noise."""
         deadline = time.monotonic() + self.boot_timeout_s

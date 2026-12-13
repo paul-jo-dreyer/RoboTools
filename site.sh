@@ -2,6 +2,9 @@
 # Build and serve the documentation site (ProperDocs).
 set -euo pipefail
 
+# Caller cwd, so relative <results-dir> arguments resolve against it, not ROOT.
+SITEKIT_CALLER_CWD="$PWD"
+export SITEKIT_CALLER_CWD
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 cd "$ROOT"
 
@@ -11,6 +14,10 @@ usage: ./site.sh <command>
 
   build            strict build into site/
   serve [--port N] dev server on 127.0.0.1:\${PORT:-8000}
+  keep <results-dir> --slug <slug> [--title "..."] [--force]
+                   copy a results folder into docs/experiments/<slug>/
+  new <rel-path> "<Title>"
+                   create a page stub under docs/, e.g. guides/name.md
 USAGE
 }
 
@@ -38,8 +45,9 @@ case "$cmd" in
     need_docs
     uv run --group docs properdocs serve --dev-addr "127.0.0.1:${port}" "$@"
     ;;
-  # Task 2 adds `keep` and `new` here, each running:
-  #   uv run python -m sitekit <cmd> "$@"
+  keep | new)
+    uv run python -m sitekit "$cmd" "$@"
+    ;;
   "" | -h | --help)
     usage
     [ -n "$cmd" ] || exit 0

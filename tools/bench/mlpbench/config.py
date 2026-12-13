@@ -22,7 +22,6 @@ class Profile:
     name: str
     hidden: list[int] | None = None
     rates_hz: list[int] | None = None
-    disturbances: list[tuple[int, int, str]] | None = None
     samples: int | None = None
     max_seconds_per_config: float | None = None
 
@@ -39,14 +38,13 @@ class BenchConfig:
     warmup: int
     batch: int
     samples: int
-    rates_hz: list[int]
-    body_us: list[int]
+    points: list[tuple[int, int, str]]
     max_duty: float
     per_channel: bool
     headroom: float
     boards: dict[str, BoardConfig]
-    max_seconds_per_config: float = 60.0
-    min_samples: int = 1000
+    max_seconds_per_config: float = 3.0
+    min_samples: int = 50
     profiles: dict[str, Profile] = field(default_factory=dict)
 
 
@@ -82,8 +80,6 @@ def load_config(path: Path) -> BenchConfig:
             name=name,
             hidden=list(p["hidden"]) if "hidden" in p else None,
             rates_hz=list(p["rates_hz"]) if "rates_hz" in p else None,
-            disturbances=([(int(r), int(b), str(c)) for r, b, c in p["disturbances"]]
-                          if "disturbances" in p else None),
             samples=p.get("samples"),
             max_seconds_per_config=p.get("max_seconds_per_config"),
         )
@@ -94,24 +90,20 @@ def load_config(path: Path) -> BenchConfig:
         activations=list(net["activations"]), seed=net["seed"],
         n_inputs=meas["n_inputs"], n_check=meas["n_check"],
         warmup=meas["warmup"], batch=meas["batch"], samples=meas["samples"],
-        rates_hz=list(dist["rates_hz"]), body_us=list(dist["body_us"]),
+        points=[(int(r), int(b), str(c)) for r, b, c in dist["points"]],
         max_duty=dist["max_duty"], per_channel=d["quant"]["per_channel"],
         headroom=d["report"]["headroom"], boards=boards,
-        max_seconds_per_config=float(meas.get("max_seconds_per_config", 60.0)),
-        min_samples=int(meas.get("min_samples", 1000)),
+        max_seconds_per_config=float(meas.get("max_seconds_per_config", 3.0)),
+        min_samples=int(meas.get("min_samples", 50)),
         profiles=profiles,
     )
 
 
 def expand_matrix(cfg: BenchConfig, board: str) -> list[RunConfig]:
     b = cfg.boards[board]
-    dists = [(0, 0, "same")]
-    for rate in cfg.rates_hz:
-        for body in cfg.body_us:
-            if rate * body * 1e-6 > cfg.max_duty:
-                continue
-            for core in b.cores:
-                dists.append((rate, body, core))
+    dists = [(0, 0, "same")] + [
+        (rate, body, core) for rate, body, core in cfg.points
+        if core in b.cores and rate * body * 1e-6 <= cfg.max_duty]
     return [
         RunConfig(board, h, k, a, p, r, bu, c)
         for h in cfg.hidden for a in cfg.activations
@@ -138,14 +130,6 @@ def expand_profile(cfg: BenchConfig, board: str, profile: str | None = None,
             runs = [r for r in runs if r.hidden in p.hidden]
         if p.rates_hz is not None:
             runs = [r for r in runs if r.rate_hz in p.rates_hz]
-        if p.disturbances is not None:
-            b = cfg.boards[board]
-            dists = [(r, bu, c) for r, bu, c in p.disturbances
-                     if c in b.cores and r * bu * 1e-6 <= cfg.max_duty]
-            iso = [r for r in runs if r.rate_hz == 0]
-            runs = iso + [RunConfig(r.board, r.hidden, r.kernel, r.activation, r.placement,
-                                    rate, body, core)
-                          for r in iso for (rate, body, core) in dists]
     iso = [r for r in runs if r.rate_hz == 0 and r.body_us == 0]
     if only_isolation:  # R16
         return iso

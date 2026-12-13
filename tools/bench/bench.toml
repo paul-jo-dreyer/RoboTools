@@ -11,29 +11,28 @@ batch = 1000
 samples = 10000
 n_inputs = 256
 n_check = 16
-# R13: per-config time budget. The host probes each net/placement (100 passes) and
-# sets samples = clamp(floor(max_seconds_per_config / p50), min_samples, samples).
-max_seconds_per_config = 60
-min_samples = 1000
+# R13: per-config time budget. The host probes each net/placement once and sets
+# samples = clamp(floor(max_seconds_per_config / p50), min_samples, samples).
+# Nets slower than max_seconds_per_config / 1000 get < 1000 samples; the report
+# then shows p99.9 as ≈max.
+max_seconds_per_config = 3
+min_samples = 50
 
 [disturbance]
-rates_hz = [1000, 10000, 50000]
-body_us = [1, 5, 20]
+# [rate_hz, body_us, core] run against every net, after isolation (rate 0).
+# Same-core cost is set by fire count (~4 us/fire on the ESP32), so two same-core
+# points at equal duty separate rate from body; one other-core point checks isolation
+# across cores (boards without a second core skip it).
+points = [[10000, 5, "same"], [50000, 1, "same"], [10000, 5, "other"]]
 max_duty = 0.5
 
-# Sweep profiles (`mlpbench sweep --quick` / `--sparse`). Keys are optional:
-#   hidden, rates_hz        filter the full matrix (rates_hz includes 0 = isolation)
-#   disturbances            explicit [rate_hz, body_us, core] list added to isolation;
-#                           entries whose core the board lacks are skipped
+# Sweep profiles (`mlpbench sweep --quick`). Keys are optional:
+#   hidden, rates_hz        filter the matrix (rates_hz includes 0 = isolation)
 #   samples, max_seconds_per_config   override [measure]
 [profiles.quick]
 hidden = [64]
 rates_hz = [0, 10000]
 samples = 1000
-
-[profiles.sparse]
-disturbances = [[10000, 5, "same"], [10000, 5, "other"], [50000, 1, "same"]]
-max_seconds_per_config = 15
 
 [quant]
 per_channel = true

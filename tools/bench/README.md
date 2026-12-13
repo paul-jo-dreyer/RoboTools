@@ -10,19 +10,20 @@ uv run mlpbench gen          # writes test_data/mlp/generated/*.hpp
 
 The firmware's HELLO reports a fixture hash; `sweep` refuses a board whose hash differs from the host's.
 
-## Run a sweep: `--flash` uploads first, profiles shorten it
+## Run a sweep: every net in isolation, then under 3 interrupt settings
 
 ```
-uv run mlpbench sweep --board esp32    --port /dev/ttyUSB0 --flash --sparse
+uv run mlpbench sweep --board esp32    --port /dev/ttyUSB0 --flash
 uv run mlpbench sweep --board teensy41 --port /dev/ttyACM0 --flash
 ```
 
-| Flag | Effect | ESP32 time |
-|---|---|---|
-| `--quick` | smoke test | ~1 min |
-| `--sparse` | subset in `[profiles.sparse]` | ~43 min |
-| `--sparse --only-isolation` | no disturbance interrupts | ~10 min |
-| none | full matrix | ~5.5 h |
+`--flash` uploads the firmware first. The interrupt settings are `[disturbance] points` in `bench.toml`. Each configuration measures for at most `max_seconds_per_config` (3 s); nets slower than 3 ms per pass get fewer than 1000 passes, and the report shows their p99.9 as ≈max.
+
+| Flag | Effect |
+|---|---|
+| none | all nets × (isolation + 3 points) |
+| `--only-isolation` | isolation only |
+| `--quick` | smoke test: H=64, isolation and 10 kHz |
 
 Output goes to `results/<board>/<run-id>/` (gitignored): `samples.csv`, `meta.json`. An interrupted sweep continues with `--resume results/<board>/<run-id>`.
 

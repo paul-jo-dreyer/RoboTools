@@ -45,7 +45,8 @@ CSV_COLUMNS = ["board", "hidden", "kernel", "activation", "placement", "rate_hz"
                "kern_us"]
 
 # R13 probe: isolation, same net/placement; data discarded.
-PROBE_SAMPLES, PROBE_BATCH, PROBE_WARMUP = 100, 100, 10
+PROBE_SAMPLES, PROBE_BATCH, PROBE_WARMUP = 20, 20, 3
+WARMUP_MAX_S = 0.25        # warmup passes are capped at this much time per config
 F32_CHECK_RTOL = 1e-5
 ISR_OVERHEAD_US = 4.0      # measured per-fire cost beyond body_us on the ESP32 (Task 9)
 MAX_CONSECUTIVE_FAILURES = 3
@@ -193,6 +194,13 @@ def plan_samples(p50_s: float, budget_s: float, min_samples: int, cap: int,
     return n, min(batch, n)
 
 
+def plan_warmup(p50_s: float, warmup: int, max_s: float = WARMUP_MAX_S) -> int:
+    """Warmup passes: `warmup`, cut to fit `max_s` on slow nets, at least 1."""
+    if p50_s <= 0:
+        return warmup
+    return max(1, min(warmup, math.floor(max_s / p50_s)))
+
+
 def slowdown(rc: RunConfig) -> float:
     """Expected pass-time factor from a same-core disturbance (incl. ISR overhead)."""
     if rc.rate_hz == 0 or rc.core != "same":
@@ -277,17 +285,15 @@ class Dataset:
 # ------------------------------------------------------------------ sweep
 
 def sweep(cfg: BenchConfig, board: str, port: str, out_dir: Path | None, flash: bool,
-          quick: bool, *, sparse: bool = False, only_isolation: bool = False,
+          quick: bool, *, only_isolation: bool = False,
           device_factory: Callable[[str, int], Device] | None = None,
           headers_dir: Path = HEADERS_DIR, tool_info: Callable[[], dict] | None = None,
           log: Callable[..., None] | None = None) -> Path:
     log = log or (lambda *a: print(*a, flush=True))
-    if quick and sparse:
-        raise SystemExit("--quick and --sparse are exclusive")
     if board not in cfg.boards:
         raise SystemExit(f"unknown board {board!r}; config has {sorted(cfg.boards)}")
     bcfg = cfg.boards[board]
-    profile = "quick" if quick else "sparse" if sparse else None
+    profile = "quick" if quick else None
     prof = cfg.profiles.get(profile) if profile else None
     cap = (prof.samples if prof and prof.samples else None) or cfg.samples
     budget = (prof.max_seconds_per_config if prof and prof.max_seconds_per_config
@@ -408,12 +414,13 @@ def _run_all(dev: Device, cfg: BenchConfig, info, todo: list[RunConfig], ds: Dat
         p = probes[(rc.hidden, rc.kernel, rc.activation, rc.placement)]
         if p["status"] != "ok":
             return None
-        n, b = plan_samples(p["p50_cycles"] / hz, budget, cfg.min_samples, cap, cfg.batch)
-        return n, b, p, estimate_seconds(rc, n, p["p50_cycles"] / hz, p["p50_cycles"], baud,
-                                       cfg.warmup)
+        p50_s = p["p50_cycles"] / hz
+        n, b = plan_samples(p50_s, budget, cfg.min_samples, cap, cfg.batch)
+        w = plan_warmup(p50_s, cfg.warmup)
+        return n, b, w, p, estimate_seconds(rc, n, p50_s, p["p50_cycles"], baud, w)
 
     plans = [plan(rc) for rc in todo]
-    est_total = sum(p[3] for p in plans if p)
+    est_total = sum(p[4] for p in plans if p)
     log(f"estimate: {_fmt_s(est_total)} for {len(todo)} configs "
         f"({sum(p is None for p in plans)} skipped by probe NOFIT/UNSUPPORTED)")
 
@@ -428,15 +435,15 @@ def _run_all(dev: Device, cfg: BenchConfig, info, todo: list[RunConfig], ds: Dat
             _record_skip(meta, rc, p["status"], p.get("nofit"), p.get("reason"), log, desc)
             ds.save_meta(meta)
             continue
-        n, batch, p, est = pl
+        n, batch, warmup, p, est = pl
         f = slowdown(rc)
-        per_batch_s = max(batch, cfg.warmup) * p["p99_cycles"] / hz * f
+        per_batch_s = max(batch, warmup) * p["p99_cycles"] / hz * f
         line_timeout = max(MIN_LINE_TIMEOUT_S, 3.0 * per_batch_s)
         nudge_after = max(dev.nudge_after_s, 1.5 * per_batch_s)
         res, attempts = None, 0
         for attempts in (1, 2):
             try:
-                res = dev.run(rc, samples=n, batch=batch, warmup=cfg.warmup,
+                res = dev.run(rc, samples=n, batch=batch, warmup=warmup,
                               line_timeout=line_timeout, nudge_after=nudge_after)
                 if res.status == "ok" and res.e2e.size and int(res.e2e.min()) == 0:
                     raise ProtocolError("a sample is 0 cycles (unwritten slot)")
@@ -468,7 +475,7 @@ def _run_all(dev: Device, cfg: BenchConfig, info, todo: list[RunConfig], ds: Dat
             expected = rc.rate_hz * res.duration_cycles / hz
             meta["failed"] = [x for x in meta["failed"] if _key(_rc_from(x)) != _key(rc)]
             meta["runs"].append({
-                **_rc_dict(rc), "samples": n, "batch": batch, "warmup": cfg.warmup,
+                **_rc_dict(rc), "samples": n, "batch": batch, "warmup": warmup,
                 "fires": res.fires, "duration_cycles": res.duration_cycles,
                 "expected_fires": expected,
                 "fires_ratio": (res.fires / expected) if expected else None,

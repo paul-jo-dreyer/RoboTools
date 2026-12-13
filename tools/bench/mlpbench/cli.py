@@ -27,7 +27,7 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
 
     cfg = load_config(Path(args.config))
     out = sw.sweep(cfg, args.board, args.port, Path(args.resume) if args.resume else None,
-                   flash=args.flash, quick=args.quick, sparse=args.sparse,
+                   flash=args.flash, quick=args.quick,
                    only_isolation=args.only_isolation)
     print(f"results: {out}")
     return 0
@@ -60,9 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--board", required=True)
     s.add_argument("--port", required=True)
     s.add_argument("--flash", action="store_true", help="upload the firmware first (pio)")
-    prof = s.add_mutually_exclusive_group()
-    prof.add_argument("--quick", action="store_true", help="[profiles.quick] smoke sweep")
-    prof.add_argument("--sparse", action="store_true", help="[profiles.sparse] subset")
+    s.add_argument("--quick", action="store_true", help="[profiles.quick] smoke sweep")
     s.add_argument("--only-isolation", action="store_true",
                    help="keep only rate_hz=0 body_us=0 configs (composes with profiles)")
     s.add_argument("--resume", metavar="DIR", help="continue an interrupted sweep in DIR")

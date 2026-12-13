@@ -14,6 +14,7 @@ from mlpbench.netgen import make_inputs, make_net
 from mlpbench.quantize import forward_i8, quantize_net
 from mlpbench.reference import forward_f32
 from mlpbench.sweep import CSV_COLUMNS, sweep
+import mlpbench.sweep as sw
 
 CFG_PATH = Path(__file__).resolve().parents[1] / "bench.toml"
 HASH = "0ae44000"
@@ -84,7 +85,7 @@ class FakeBoard:
     def _run(self, line, tok):
         h, k, a, p = int(tok[1]), tok[2], tok[3], tok[4]
         rate, samples, batch, warmup = int(tok[5]), int(tok[8]), int(tok[9]), int(tok[10])
-        probe = samples == 100 and batch == 100 and warmup == 10
+        probe = (samples, batch, warmup) == (sw.PROBE_SAMPLES, sw.PROBE_BATCH, sw.PROBE_WARMUP)
         if probe:
             self.probes.append(line)
         else:
@@ -150,19 +151,20 @@ def _rows(out_dir):
 
 def test_profile_counts():
     cfg = load_config(CFG_PATH)
-    assert len(expand_profile(cfg, "esp32", "quick")) == 16 * 7
-    sparse = expand_profile(cfg, "esp32", "sparse")
-    assert len(sparse) == 48 + 48 * 3 == 192
-    assert all(r.rate_hz == 0 for r in sparse[:48])  # isolation first
-    assert {(r.rate_hz, r.body_us, r.core) for r in sparse[48:]} == {
+    # quick: H=64 only, rates {0, 10000} -> isolation + 10 kHz same + 10 kHz other
+    assert len(expand_profile(cfg, "esp32", "quick")) == 16 * 3
+    full = expand_profile(cfg, "esp32")
+    assert len(full) == 48 + 48 * 3 == 192
+    assert all(r.rate_hz == 0 for r in full[:48])  # isolation first
+    assert {(r.rate_hz, r.body_us, r.core) for r in full[48:]} == {
         (10000, 5, "same"), (10000, 5, "other"), (50000, 1, "same")}
     # teensy has no `other` core: that disturbance is skipped there
-    assert len(expand_profile(cfg, "teensy41", "sparse")) == 108 + 108 * 2
+    assert len(expand_profile(cfg, "teensy41")) == 108 + 108 * 2
 
 
-def test_sparse_only_isolation_count():
+def test_only_isolation_count():
     cfg = load_config(CFG_PATH)
-    runs = expand_profile(cfg, "esp32", "sparse", only_isolation=True)
+    runs = expand_profile(cfg, "esp32", only_isolation=True)
     assert len(runs) == 48
     assert all(r.rate_hz == 0 and r.body_us == 0 and r.core == "same" for r in runs)
     assert len(expand_profile(cfg, "esp32", "quick", only_isolation=True)) == 16
@@ -180,8 +182,8 @@ def test_quick_sweep_writes_dataset(tmp_path):
     out = _sweep(board, tmp_path / "run")
     header, rows = _rows(out)
     assert header == CSV_COLUMNS
-    assert len(board.runs) == 112
-    assert len(rows) == 112 * 1000
+    assert len(board.runs) == 48
+    assert len(rows) == 48 * 1000
     first = rows[0]
     assert first[:9] == ["esp32", "64", "f32-portable", "relu", "ram", "0", "0", "same", "0"]
     assert first[9:11] == ["0", "0"]
@@ -189,7 +191,7 @@ def test_quick_sweep_writes_dataset(tmp_path):
     meta = json.loads((out / "meta.json").read_text())
     assert meta["device"]["extra"] == {"ram_cap": "150000"}
     assert meta["device"]["fixture_hash"] == HASH
-    assert len(meta["runs"]) == 112 and meta["status"] == "complete"
+    assert len(meta["runs"]) == 48 and meta["status"] == "complete"
     assert all(r["samples"] == 1000 for r in meta["runs"])
     acc = meta["accuracy"]
     assert set(acc) == {f"64/{k}/{a}" for k in ("f32-portable", "i8-portable")
@@ -231,9 +233,9 @@ def test_sweep_resume_skips_completed(tmp_path):
     second = FakeBoard()
     _sweep(second, out)
     assert not set(done) & set(second.runs)
-    assert len(second.runs) == 112 - 3
+    assert len(second.runs) == 48 - 3
     _, rows = _rows(out)
-    assert len(rows) == 112 * 1000
+    assert len(rows) == 48 * 1000
     keys = [tuple(r[:8]) + (r[9],) for r in rows]
     assert len(keys) == len(set(keys))
 
@@ -248,9 +250,9 @@ def test_resume_drops_rows_of_unrecorded_config(tmp_path):
     (out / "meta.json").write_text(json.dumps(meta))
     second = FakeBoard()
     _sweep(second, out)
-    assert len(second.runs) == 111
+    assert len(second.runs) == 48 - 1
     _, rows = _rows(out)
-    assert len(rows) == 112 * 1000
+    assert len(rows) == 48 * 1000
 
 
 def test_sweep_records_nofit(tmp_path):
@@ -258,11 +260,11 @@ def test_sweep_records_nofit(tmp_path):
     out = _sweep(board, tmp_path / "run")
     meta = json.loads((out / "meta.json").read_text())
     nf = meta["nofit"]
-    assert len(nf) == 4 * 7  # 4 activations x (isolation + 6 disturbances)
+    assert len(nf) == 4 * 3  # 4 activations x (isolation + 2 disturbances)
     assert nf[0]["bytes_needed"] == 305184 and nf[0]["capacity"] == 98304
     assert not any(" f32-portable " in l and " ram " in l for l in board.runs)
     _, rows = _rows(out)
-    assert len(rows) == (112 - 28) * 1000
+    assert len(rows) == (48 - 12) * 1000
 
 
 def test_cli_sweep_flags(monkeypatch):
@@ -273,9 +275,9 @@ def test_cli_sweep_flags(monkeypatch):
         return Path("/x")
 
     monkeypatch.setattr("mlpbench.sweep.sweep", fake_sweep)
-    assert cli_main(["sweep", "--board", "esp32", "--port", "/dev/ttyUSB0", "--sparse",
+    assert cli_main(["sweep", "--board", "esp32", "--port", "/dev/ttyUSB0",
                      "--only-isolation", "--resume", "/tmp/r"]) == 0
-    assert seen["sparse"] is True and seen["only_isolation"] is True
+    assert seen["only_isolation"] is True and "sparse" not in seen
     assert seen["out_dir"] == Path("/tmp/r") and seen["quick"] is False
 
 
@@ -289,10 +291,22 @@ def test_late_run_reply_is_not_assigned_to_another_config(tmp_path, monkeypatch)
     out = _sweep(board, tmp_path / "run")
     meta = json.loads((out / "meta.json").read_text())
     assert meta["sessions"][-1]["retries"] == 1
-    assert len(meta["runs"]) == 112 and meta["failed"] == []
+    assert len(meta["runs"]) == 48 and meta["failed"] == []
     _, rows = _rows(out)
-    assert len(rows) == 112 * 1000
+    assert len(rows) == 48 * 1000
     # FakeBoard's e2e = 24000 + 10*H + 500*(flash) + pass%7: check every row's config
     for r in rows:
         base = 24000 + int(r[1]) * 10 + (500 if r[4] == "flash" else 0)
         assert int(r[11]) - base == int(r[9]) % 7, r
+
+
+def test_plan_warmup_caps_time_on_slow_nets():
+    assert sw.plan_warmup(150e-6, 50) == 50            # fast net: full warmup
+    assert sw.plan_warmup(0.042, 50) == 5              # 42 ms/pass: floor(0.25 / 0.042)
+    assert sw.plan_warmup(1.0, 50) == 1                # never below one pass
+
+
+def test_plan_samples_hard_time_cap():
+    # 3 s budget, min 50: a 42 ms net gets 71 samples, a 150 us net hits the 10000 cap
+    assert sw.plan_samples(0.042, 3.0, 50, 10000, 1000) == (71, 71)
+    assert sw.plan_samples(150e-6, 3.0, 50, 10000, 1000) == (10000, 1000)

@@ -1,4 +1,4 @@
-"""mlpbench command line. Later tasks add `sweep` and `report`."""
+"""mlpbench command line: `gen`, `sweep`. A later task adds `report`."""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +21,18 @@ def _cmd_gen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_sweep(args: argparse.Namespace) -> int:
+    from . import sweep as sw
+    from .config import load_config
+
+    cfg = load_config(Path(args.config))
+    out = sw.sweep(cfg, args.board, args.port, Path(args.resume) if args.resume else None,
+                   flash=args.flash, quick=args.quick, sparse=args.sparse,
+                   only_isolation=args.only_isolation)
+    print(f"results: {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="mlpbench")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -28,6 +40,18 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--config", default=str(REPO_ROOT / "tools/bench/bench.toml"))
     g.add_argument("--out", default=str(REPO_ROOT / "test_data/mlp/generated"))
     g.set_defaults(func=_cmd_gen)
+    s = sub.add_parser("sweep", help="run the benchmark matrix on a board over serial")
+    s.add_argument("--config", default=str(REPO_ROOT / "tools/bench/bench.toml"))
+    s.add_argument("--board", required=True)
+    s.add_argument("--port", required=True)
+    s.add_argument("--flash", action="store_true", help="upload the firmware first (pio)")
+    prof = s.add_mutually_exclusive_group()
+    prof.add_argument("--quick", action="store_true", help="[profiles.quick] smoke sweep")
+    prof.add_argument("--sparse", action="store_true", help="[profiles.sparse] subset")
+    s.add_argument("--only-isolation", action="store_true",
+                   help="keep only rate_hz=0 body_us=0 configs (composes with profiles)")
+    s.add_argument("--resume", metavar="DIR", help="continue an interrupted sweep in DIR")
+    s.set_defaults(func=_cmd_sweep)
     args = p.parse_args(argv)
     return args.func(args)
 

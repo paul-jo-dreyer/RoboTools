@@ -11,11 +11,29 @@ batch = 1000
 samples = 10000
 n_inputs = 256
 n_check = 16
+# R13: per-config time budget. The host probes each net/placement (100 passes) and
+# sets samples = clamp(floor(max_seconds_per_config / p50), min_samples, samples).
+max_seconds_per_config = 60
+min_samples = 1000
 
 [disturbance]
 rates_hz = [1000, 10000, 50000]
 body_us = [1, 5, 20]
 max_duty = 0.5
+
+# Sweep profiles (`mlpbench sweep --quick` / `--sparse`). Keys are optional:
+#   hidden, rates_hz        filter the full matrix (rates_hz includes 0 = isolation)
+#   disturbances            explicit [rate_hz, body_us, core] list added to isolation;
+#                           entries whose core the board lacks are skipped
+#   samples, max_seconds_per_config   override [measure]
+[profiles.quick]
+hidden = [64]
+rates_hz = [0, 10000]
+samples = 1000
+
+[profiles.sparse]
+disturbances = [[10000, 5, "same"], [10000, 5, "other"], [50000, 1, "same"]]
+max_seconds_per_config = 15
 
 [quant]
 per_channel = true
